@@ -81,6 +81,21 @@ flowchart LR
 - **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for `exec` and SFTP file operations. POSIX `tmux` (`sessions`) requires targeting WSL or a POSIX shell environment; omit `sessions` from `allowedOps` for native Windows OpenSSH targets.
 - **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac and configure `allowedRoots` under `/Users/<user>/...`.
 
+## Adding & Enrolling Remote Devices from the Hub
+
+Once the hub is running, remote devices can be onboarded without manually editing `devices.yaml`:
+
+1. **Hub UI (`Add / Enroll` tab or `+ Add` button):**
+   - **Scan Tailscale Peers (`GET /api/tailscale/peers`):** Queries the hub's Tailscale LocalAPI `/localapi/v0/status` to list online/offline tailnet nodes and pre-fill new `ssh` device entries.
+   - **Add / Edit / Remove (`POST /api/devices`, `PUT /api/devices/:device`, `DELETE /api/devices/:device`):** Validates MagicDNS hostnames, SSH usernames, `allowedOps`, and `allowedRoots`, then atomically persists updates to `DEVICES_CONFIG_PATH`. `transport: local` hub entries are immutable via the API and remain file-managed in `devices.yaml`.
+2. **Remote Self-Registration + Pending Approval Queue (`POST /api/registrations`):**
+   - On any remote tailnet node, run [scripts/register-device.sh](scripts/register-device.sh) (or copy the Bash/PowerShell one-liner from the hub's **Add / Enroll** tab):
+     ```bash
+     ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME"
+     ```
+   - In `tailscale-whois` mode, the hub binds the submission's MagicDNS hostname strictly to the caller's WhoIs `Node.Name` (`403` on mismatch), stores it in `PENDING_DEVICES_PATH` (`pending-devices.json`), and prevents a remote device from approving its own registration (`403` on self-approval).
+   - Review `allowedOps` and `allowedRoots` on the hub UI (**Pending Remote Approvals**) and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
+
 ## Local Development (No Real Devices Required)
 
 `npm run dev` defaults to `TAILNET_CONSOLE_AUTH_MODE=local-dev` (loopback-only `127.0.0.1` bypass) and `TAILNET_CONSOLE_SSH_MODE=mock` (in-memory virtual filesystem + echo `tmux` PTY):

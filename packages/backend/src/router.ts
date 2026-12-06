@@ -2,13 +2,21 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { SecurityError, type TailscaleIdentity } from '@tailnet-console/shared';
 import type { AuditLogger } from './audit/audit-logger.js';
-import type { TailscaleAuthenticator } from './auth/tailscale-whois.js';
+import type { TailscaleLocalApiClient, TailscaleAuthenticator } from './auth/tailscale-whois.js';
 import type { DevicesInventory } from './config/devices.js';
+import type { AuthMode } from './config/env.js';
+import type { InventoryStore } from './config/inventory-store.js';
+import type { RegistrationStore } from './config/registration-store.js';
 import type { SshTransport } from './ssh/transport.js';
 
 export interface BackendContext {
+  authMode: AuthMode;
   inventory: DevicesInventory;
+  inventoryStore: InventoryStore;
+  registrationStore: RegistrationStore;
   authenticator: TailscaleAuthenticator;
+  localApiClient: TailscaleLocalApiClient;
+  allowPeerDiscovery: boolean;
   transport: SshTransport;
   audit: AuditLogger;
   frontendDistDir: string;

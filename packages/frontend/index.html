@@ -22,7 +22,10 @@
         <aside class="sidebar">
           <div class="sidebar-header">
             <span>Tailnet Devices</span>
-            <button id="refresh-devices-btn" class="btn small" type="button">Refresh</button>
+            <div class="toolbar">
+              <button id="add-device-btn" class="btn small primary" type="button">+ Add</button>
+              <button id="refresh-devices-btn" class="btn small" type="button">Refresh</button>
+            </div>
           </div>
           <div id="device-list" class="device-list"></div>
         </aside>
@@ -31,10 +34,12 @@
           <nav class="tabs" aria-label="Workspace views">
             <button id="tab-terminal" class="tab active" type="button">Terminal (tmux)</button>
             <button id="tab-files" class="tab" type="button">Files (SFTP)</button>
+            <button id="tab-enroll" class="tab" type="button">Add / Enroll <span id="pending-count-pill" class="pill hidden">0</span></button>
           </nav>
 
           <section id="panel-terminal" class="panel"></section>
           <section id="panel-files" class="panel hidden"></section>
+          <section id="panel-enroll" class="panel hidden"></section>
         </main>
       </div>
     </div>

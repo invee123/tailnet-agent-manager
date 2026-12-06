@@ -20,6 +20,7 @@ export interface BackendEnvConfig {
   bindRetries: number;
   bindRetryDelayMs: number;
   devicesConfigPath: string;
+  pendingDevicesPath: string;
   auditLogPath: string;
   sshPrivateKeyPath?: string;
   hostKeyChecking: HostKeyCheckingMode;
@@ -123,6 +124,12 @@ export function loadBackendEnv(
   const sshKeyOverrideRaw = env.SSH_PRIVATE_KEY_PATH?.trim();
   const homeDir = env.HOME?.trim() || os.homedir();
 
+  const devicesConfigPath = expandHomePath(
+    env.DEVICES_CONFIG_PATH?.trim() || './config/devices.yaml',
+    homeDir,
+  );
+  const pendingDevicesRaw = env.PENDING_DEVICES_PATH?.trim();
+
   return {
     host: env.TAILNET_CONSOLE_HOST?.trim() || undefined,
     port: parsePort(env.TAILNET_CONSOLE_PORT, 8420),
@@ -143,7 +150,10 @@ export function loadBackendEnv(
       1,
       'TAILNET_CONSOLE_BIND_RETRY_MS',
     ),
-    devicesConfigPath: expandHomePath(env.DEVICES_CONFIG_PATH?.trim() || './config/devices.yaml', homeDir),
+    devicesConfigPath,
+    pendingDevicesPath: pendingDevicesRaw
+      ? expandHomePath(pendingDevicesRaw, homeDir)
+      : path.join(path.dirname(devicesConfigPath), 'pending-devices.json'),
     auditLogPath: expandHomePath(env.AUDIT_LOG_PATH?.trim() || './logs/audit.jsonl', homeDir),
     sshPrivateKeyPath: sshKeyOverrideRaw ? expandHomePath(sshKeyOverrideRaw, homeDir) : undefined,
     hostKeyChecking,

@@ -70,3 +70,56 @@ export async function runAuditedDeviceOp<T>(
     throw err;
   }
 }
+
+export async function runAuditedControlOp<T>(
+  ctx: BackendContext,
+  reqCtx: RequestContext,
+  meta: {
+    device: string;
+    op: 'inventory' | 'enrollment';
+    action: string;
+    target: string;
+    statusCode?: number;
+  },
+  fn: () => Promise<T>,
+): Promise<T> {
+  const start = Date.now();
+  try {
+    const result = await fn();
+    await ctx.audit.record({
+      ts: new Date().toISOString(),
+      requestId: reqCtx.requestId,
+      actor: reqCtx.identity.loginName,
+      actorNode: reqCtx.identity.nodeName,
+      remoteIp: reqCtx.identity.remoteIp,
+      device: meta.device,
+      op: meta.op,
+      action: meta.action,
+      target: meta.target,
+      outcome: 'allow',
+      statusCode: meta.statusCode ?? 200,
+      durationMs: Date.now() - start,
+    });
+    return result;
+  } catch (err) {
+    const statusCode = err instanceof SecurityError ? err.statusCode : 500;
+    const outcome =
+      err instanceof SecurityError && statusCode >= 400 && statusCode < 500 ? 'deny' : 'error';
+    await ctx.audit.record({
+      ts: new Date().toISOString(),
+      requestId: reqCtx.requestId,
+      actor: reqCtx.identity.loginName,
+      actorNode: reqCtx.identity.nodeName,
+      remoteIp: reqCtx.identity.remoteIp,
+      device: meta.device,
+      op: meta.op,
+      action: meta.action,
+      target: meta.target,
+      outcome,
+      statusCode,
+      durationMs: Date.now() - start,
+      error: err instanceof Error ? err.message : String(err),
+    });
+    throw err;
+  }
+}

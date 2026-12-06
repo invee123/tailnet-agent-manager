@@ -6,8 +6,10 @@ import {
   SecurityError,
   validateArgv,
   validateBindAddress,
+  validateMagicDnsHostname,
   validateRemotePath,
   validateSessionName,
+  validateSshUsername,
 } from '../src/index.js';
 
 describe('validateRemotePath', () => {
@@ -85,5 +87,28 @@ describe('validateBindAddress', () => {
     assert.equal(validateBindAddress('100.127.255.254', { allowLoopback: false }), '100.127.255.254');
     assert.equal(validateBindAddress('fd7a:115c:a1e0::1', { allowLoopback: false }), 'fd7a:115c:a1e0::1');
     assert.equal(validateBindAddress('127.0.0.1', { allowLoopback: true }), '127.0.0.1');
+  });
+});
+
+describe('validateMagicDnsHostname & validateSshUsername', () => {
+  it('normalizes trailing dot and case on valid MagicDNS hostnames', () => {
+    assert.equal(
+      validateMagicDnsHostname('  Linux-Box.Tailnet-Name.ts.net. '),
+      'linux-box.tailnet-name.ts.net',
+    );
+  });
+
+  it('rejects single-label, whitespace, and malformed hostnames', () => {
+    assert.throws(() => validateMagicDnsHostname('localhost'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('bad host.ts.net'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('-bad.ts.net'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname(''), SecurityError);
+  });
+
+  it('validates SSH usernames strictly', () => {
+    assert.equal(validateSshUsername(' alice_1.dev-ops '), 'alice_1.dev-ops');
+    assert.throws(() => validateSshUsername(''), SecurityError);
+    assert.throws(() => validateSshUsername('alice;id'), SecurityError);
+    assert.throws(() => validateSshUsername('bad user'), SecurityError);
   });
 });

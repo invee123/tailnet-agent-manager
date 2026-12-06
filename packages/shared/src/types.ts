@@ -107,7 +107,7 @@ export interface AuditEvent {
   actorNode: string;
   remoteIp: string;
   device: string;
-  op: DeviceOp | 'auth' | 'inventory';
+  op: DeviceOp | 'auth' | 'inventory' | 'enrollment';
   action: string;
   target: string;
   outcome: 'allow' | 'deny' | 'error';
@@ -115,4 +115,66 @@ export interface AuditEvent {
   exitCode?: number | null;
   durationMs?: number;
   error?: string;
+}
+
+export interface DeviceUpsertRequest {
+  hostname: string;
+  displayName?: string;
+  transport?: DeviceTransport;
+  sshUser?: string;
+  sshPort?: number;
+  tags?: string[];
+  allowedOps: DeviceOp[];
+  allowedRoots: string[];
+}
+
+export interface TailscalePeerInfo {
+  hostname: string;
+  hostNameLabel: string;
+  os: string;
+  tailscaleIps: string[];
+  online: boolean;
+  tags: string[];
+  isSelf: boolean;
+  configured: boolean;
+  pending: boolean;
+}
+
+export interface DeviceRegistrationRequest {
+  hostname?: string;
+  displayName?: string;
+  os?: string;
+  sshUser: string;
+  sshPort?: number;
+  tags?: string[];
+  suggestedRoots?: string[];
+  suggestedOps?: DeviceOp[];
+  notes?: string;
+}
+
+export interface PendingDeviceRegistration {
+  id: string;
+  hostname: string;
+  displayName: string;
+  os?: string;
+  sshUser: string;
+  sshPort: number;
+  tags: string[];
+  suggestedRoots: string[];
+  suggestedOps: DeviceOp[];
+  notes?: string;
+  submittedBy: string;
+  submittedFromNode: string;
+  submittedFromIp: string;
+  submittedAt: string;
+  updatedAt: string;
+}
+
+export interface ApproveRegistrationRequest {
+  displayName?: string;
+  sshUser?: string;
+  sshPort?: number;
+  tags?: string[];
+  allowedOps?: DeviceOp[];
+  allowedRoots?: string[];
 }

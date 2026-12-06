@@ -6,10 +6,12 @@ import {
   createLocalApiConfigFromEnv,
   normalizeSocketIp,
   TailscaleAuthenticator,
-  type TailscaleLocalApiClient,
+  TailscaleLocalApiClient,
 } from './auth/tailscale-whois.js';
 import type { DevicesInventory } from './config/devices.js';
 import type { BackendEnvConfig } from './config/env.js';
+import { InventoryStore } from './config/inventory-store.js';
+import { RegistrationStore } from './config/registration-store.js';
 import {
   type BackendContext,
   createRequestId,
@@ -20,6 +22,7 @@ import {
 import { registerDeviceRoutes } from './routes/devices.js';
 import { registerExecRoutes } from './routes/exec.js';
 import { registerFileRoutes } from './routes/files.js';
+import { registerRegistrationRoutes } from './routes/registrations.js';
 import { registerSessionRoutes } from './routes/sessions.js';
 import { attachSessionWebSocketHandler } from './routes/session-ws.js';
 import { serveStaticAsset } from './routes/static.js';
@@ -32,6 +35,8 @@ export interface CreateBackendServerOptions {
   env: BackendEnvConfig;
   host: string;
   inventory: DevicesInventory;
+  inventoryStore?: InventoryStore;
+  registrationStore?: RegistrationStore;
   transport?: SshTransport;
   localApiClient?: TailscaleLocalApiClient;
 }
@@ -49,11 +54,17 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
   });
 
   const audit = new AuditLogger(options.env.auditLogPath);
+  const localApiClient =
+    options.localApiClient ?? new TailscaleLocalApiClient(createLocalApiConfigFromEnv(options.env));
   const authenticator = new TailscaleAuthenticator(
     options.env.authMode,
-    options.localApiClient ?? createLocalApiConfigFromEnv(options.env),
+    localApiClient,
     options.inventory.auth,
   );
+  const inventoryStore = options.inventoryStore ?? new InventoryStore(options.inventory);
+  const registrationStore = options.registrationStore ?? new RegistrationStore();
+  const allowPeerDiscovery =
+    options.env.authMode === 'tailscale-whois' || options.localApiClient !== undefined;
   const transport =
     options.transport ??
     (options.env.sshMode === 'mock'
@@ -70,8 +81,13 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
         }));
 
   const context: BackendContext = {
-    inventory: options.inventory,
+    authMode: options.env.authMode,
+    inventory: inventoryStore.inventory,
+    inventoryStore,
+    registrationStore,
     authenticator,
+    localApiClient,
+    allowPeerDiscovery,
     transport,
     audit,
     frontendDistDir: options.env.frontendDistDir,
@@ -79,6 +95,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
 
   const router = new HttpRouter();
   registerDeviceRoutes(router);
+  registerRegistrationRoutes(router);
   registerExecRoutes(router);
   registerFileRoutes(router);
   registerSessionRoutes(router);

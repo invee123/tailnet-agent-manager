@@ -10,6 +10,8 @@ import {
 } from './auth/tailscale-whois.js';
 import { type DevicesInventory, loadDevicesInventory } from './config/devices.js';
 import { type BackendEnvConfig, loadBackendEnv } from './config/env.js';
+import { InventoryStore } from './config/inventory-store.js';
+import { RegistrationStore } from './config/registration-store.js';
 import {
   createBackendServer,
   type CreateBackendServerOptions,
@@ -31,6 +33,7 @@ export async function startBackendWithBindRetry(
   env: BackendEnvConfig,
   inventory: DevicesInventory,
   deps: StartWithRetryDeps = {},
+  stores?: { inventoryStore?: InventoryStore; registrationStore?: RegistrationStore },
 ): Promise<{ server: RunningBackendServer; addr: AddressInfo; host: string }> {
   const discoverIp = deps.discoverIp ?? ((cfg) => discoverLocalTailscaleIp(cfg));
   const createServer = deps.createServer ?? createBackendServer;
@@ -61,7 +64,13 @@ export async function startBackendWithBindRetry(
       );
     }
 
-    const server = createServer({ env, host, inventory });
+    const server = createServer({
+      env,
+      host,
+      inventory,
+      inventoryStore: stores?.inventoryStore,
+      registrationStore: stores?.registrationStore,
+    });
     try {
       const addr = await server.start();
       return { server, addr, host };
@@ -89,7 +98,13 @@ export async function startBackendWithBindRetry(
 async function main(): Promise<void> {
   const env = loadBackendEnv();
   const inventory = await loadDevicesInventory(env.devicesConfigPath);
-  const { server, addr } = await startBackendWithBindRetry(env, inventory);
+  const inventoryStore = new InventoryStore(inventory, env.devicesConfigPath);
+  const registrationStore = new RegistrationStore(env.pendingDevicesPath);
+  await registrationStore.load();
+  const { server, addr } = await startBackendWithBindRetry(env, inventory, {}, {
+    inventoryStore,
+    registrationStore,
+  });
 
   console.log(
     `[tailnet-console] listening on http://${addr.address}:${addr.port} ` +

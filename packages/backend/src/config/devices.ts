@@ -1,14 +1,17 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
   ALL_DEVICE_OPS,
   DEVICE_TRANSPORTS,
   type DeviceOp,
   type DeviceSummary,
   type DeviceTransport,
+  SecurityError,
+  validateMagicDnsHostname,
   validateRemotePath,
+  validateSshUsername,
 } from '@tailnet-console/shared';
 
 export interface InventoryDefaults {
@@ -158,4 +161,163 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
 export async function loadDevicesInventory(configPath: string): Promise<DevicesInventory> {
   const content = await fs.readFile(configPath, 'utf8');
   return parseDevicesInventoryYaml(content);
+}
+
+/**
+ * Serializes the in-memory inventory back to devices.yaml format.
+ */
+export function serializeDevicesInventoryYaml(inventory: DevicesInventory): string {
+  const devicesRecord: Record<string, Record<string, unknown>> = {};
+  for (const [hostname, device] of inventory.devices.entries()) {
+    const entry: Record<string, unknown> = {
+      displayName: device.displayName,
+      transport: device.transport,
+    };
+    if (device.sshUser !== undefined) {
+      entry.sshUser = device.sshUser;
+    }
+    if (device.sshPort !== undefined) {
+      entry.sshPort = device.sshPort;
+    }
+    entry.tags = device.tags;
+    entry.allowedOps = device.allowedOps;
+    entry.allowedRoots = device.allowedRoots;
+    devicesRecord[hostname] = entry;
+  }
+
+  return stringifyYaml({
+    defaults: inventory.defaults,
+    auth: inventory.auth,
+    devices: devicesRecord,
+  });
+}
+
+function parseValidatedOps(rawValue: unknown, fieldName: string): DeviceOp[] {
+  if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
+    throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} must be an array of strings`, 400);
+  }
+  const seen = new Set<DeviceOp>();
+  for (const rawOp of rawValue) {
+    const op = rawOp.trim();
+    if (!(ALL_DEVICE_OPS as readonly string[]).includes(op)) {
+      throw new SecurityError('INVALID_DEVICE_INPUT', `Unknown operation "${op}" in ${fieldName}`, 400);
+    }
+    seen.add(op as DeviceOp);
+  }
+  return Array.from(seen);
+}
+
+function parseValidatedRoots(rawValue: unknown, fieldName: string): string[] {
+  if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
+    throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} must be an array of path strings`, 400);
+  }
+  const seen = new Set<string>();
+  for (const rawRoot of rawValue) {
+    const trimmed = rawRoot.trim();
+    if (!trimmed) continue;
+    seen.add(validateRemotePath(trimmed));
+  }
+  return Array.from(seen);
+}
+
+export function parseValidatedTags(rawValue: unknown, fieldName = 'tags'): string[] {
+  if (rawValue === undefined) return [];
+  if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
+    throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} must be an array of strings`, 400);
+  }
+  const seen = new Set<string>();
+  for (const rawTag of rawValue) {
+    const tag = rawTag.trim();
+    if (!tag) continue;
+    if (tag.length > 48) {
+      throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} entries must be <= 48 characters`, 400);
+    }
+    seen.add(tag);
+    if (seen.size > 16) {
+      throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} cannot exceed 16 entries`, 400);
+    }
+  }
+  return Array.from(seen);
+}
+
+/**
+ * Validates and normalizes remote device fields for API creation/update/approval.
+ */
+export function validateRemoteDeviceInput(
+  rawHostname: string,
+  raw: Record<string, unknown>,
+  defaultSshPort: number,
+): DeviceSummary {
+  const hostname = validateMagicDnsHostname(rawHostname);
+
+  const rawTransport = raw.transport === undefined ? 'ssh' : raw.transport;
+  if (typeof rawTransport !== 'string') {
+    throw new SecurityError('INVALID_DEVICE_INPUT', 'transport must be a string', 400);
+  }
+  const transport = rawTransport.trim();
+  if (transport === 'local') {
+    throw new SecurityError(
+      'LOCAL_TRANSPORT_CONFIG_ONLY',
+      'Local hub devices must be configured directly in devices.yaml',
+      403,
+    );
+  }
+  if (transport !== 'ssh') {
+    throw new SecurityError(
+      'INVALID_DEVICE_INPUT',
+      `Invalid transport "${transport}" (expected "ssh")`,
+      400,
+    );
+  }
+
+  if (typeof raw.sshUser !== 'string') {
+    throw new SecurityError('INVALID_SSH_USER', 'sshUser is required for remote ssh devices', 400);
+  }
+  const sshUser = validateSshUsername(raw.sshUser);
+
+  let sshPort = defaultSshPort;
+  if (raw.sshPort !== undefined) {
+    if (
+      typeof raw.sshPort !== 'number' ||
+      !Number.isInteger(raw.sshPort) ||
+      raw.sshPort < 1 ||
+      raw.sshPort > 65535
+    ) {
+      throw new SecurityError(
+        'INVALID_DEVICE_INPUT',
+        'sshPort must be an integer between 1 and 65535',
+        400,
+      );
+    }
+    sshPort = raw.sshPort;
+  }
+
+  let displayName = hostname;
+  if (raw.displayName !== undefined) {
+    if (typeof raw.displayName !== 'string') {
+      throw new SecurityError('INVALID_DEVICE_INPUT', 'displayName must be a string', 400);
+    }
+    const trimmedName = raw.displayName.trim();
+    if (trimmedName.length > 100) {
+      throw new SecurityError('INVALID_DEVICE_INPUT', 'displayName must be <= 100 characters', 400);
+    }
+    if (trimmedName.length > 0) {
+      displayName = trimmedName;
+    }
+  }
+
+  const allowedOps = parseValidatedOps(raw.allowedOps ?? [], 'allowedOps');
+  const allowedRoots = parseValidatedRoots(raw.allowedRoots ?? [], 'allowedRoots');
+  const tags = parseValidatedTags(raw.tags, 'tags');
+
+  return {
+    hostname,
+    displayName,
+    transport: 'ssh',
+    sshUser,
+    sshPort,
+    tags,
+    allowedOps,
+    allowedRoots,
+  };
 }

@@ -1,10 +1,14 @@
 import type {
+  ApproveRegistrationRequest,
   DeviceSummary,
+  DeviceUpsertRequest,
   FileListResponse,
   FileReadResponse,
   FileWriteResponse,
+  PendingDeviceRegistration,
   SessionStartResponse,
   TailscaleIdentity,
+  TailscalePeerInfo,
   TmuxSessionInfo,
 } from '@tailnet-console/shared';
 
@@ -39,6 +43,67 @@ export async function getWhoAmI(): Promise<TailscaleIdentity> {
 export async function listDevices(): Promise<DeviceSummary[]> {
   const data = await fetchJson<{ devices: DeviceSummary[] }>('/api/devices');
   return data.devices;
+}
+
+export async function addDevice(body: DeviceUpsertRequest): Promise<DeviceSummary> {
+  const data = await fetchJson<{ device: DeviceSummary }>('/api/devices', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return data.device;
+}
+
+export async function updateDevice(
+  hostname: string,
+  body: Omit<DeviceUpsertRequest, 'hostname'>,
+): Promise<DeviceSummary> {
+  const data = await fetchJson<{ device: DeviceSummary }>(
+    `/api/devices/${encodeURIComponent(hostname)}`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  return data.device;
+}
+
+export async function deleteDevice(hostname: string): Promise<void> {
+  await fetchJson(`/api/devices/${encodeURIComponent(hostname)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function listTailscalePeers(): Promise<TailscalePeerInfo[]> {
+  const data = await fetchJson<{ peers: TailscalePeerInfo[] }>('/api/tailscale/peers');
+  return data.peers;
+}
+
+export async function listPendingRegistrations(): Promise<PendingDeviceRegistration[]> {
+  const data = await fetchJson<{ registrations: PendingDeviceRegistration[] }>('/api/registrations');
+  return data.registrations;
+}
+
+export async function approveRegistration(
+  hostname: string,
+  body: ApproveRegistrationRequest,
+): Promise<DeviceSummary> {
+  const data = await fetchJson<{ device: DeviceSummary }>(
+    `/api/registrations/${encodeURIComponent(hostname)}/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  return data.device;
+}
+
+export async function rejectRegistration(hostname: string): Promise<void> {
+  await fetchJson(`/api/registrations/${encodeURIComponent(hostname)}`, {
+    method: 'DELETE',
+  });
 }
 
 export async function listSessions(device: string): Promise<TmuxSessionInfo[]> {

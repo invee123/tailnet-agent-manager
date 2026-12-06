@@ -1,5 +1,7 @@
-import { type HttpRouter, sendJson } from '../router.js';
-import { requireDevice } from './helpers.js';
+import { validateMagicDnsHostname } from '@tailnet-console/shared';
+import { validateRemoteDeviceInput } from '../config/devices.js';
+import { type HttpRouter, readJsonBody, sendJson } from '../router.js';
+import { requireDevice, runAuditedControlOp } from './helpers.js';
 
 export function registerDeviceRoutes(router: HttpRouter): void {
   router.add('GET', '/api/health', async (_ctx, reqCtx) => {
@@ -31,5 +33,78 @@ export function registerDeviceRoutes(router: HttpRouter): void {
   router.add('GET', '/api/devices/:device', async (ctx, reqCtx) => {
     const device = requireDevice(ctx, reqCtx.params.device);
     sendJson(reqCtx.res, 200, { device });
+  });
+
+  router.add('POST', '/api/devices', async (ctx, reqCtx) => {
+    const body = await readJsonBody(reqCtx.req);
+    const rawHostname = typeof body.hostname === 'string' ? body.hostname : '';
+    const device = await runAuditedControlOp(
+      ctx,
+      reqCtx,
+      {
+        device: rawHostname.trim() || '*',
+        op: 'inventory',
+        action: 'create-device',
+        target: rawHostname.trim() || '*',
+        statusCode: 201,
+      },
+      async () => {
+        const validated = validateRemoteDeviceInput(
+          rawHostname,
+          body,
+          ctx.inventory.defaults.sshPort,
+        );
+        const created = await ctx.inventoryStore.addRemoteDevice(validated);
+        await ctx.registrationStore.delete(created.hostname);
+        return created;
+      },
+    );
+    sendJson(reqCtx.res, 201, { device });
+  });
+
+  router.add('PUT', '/api/devices/:device', async (ctx, reqCtx) => {
+    const rawDevice = reqCtx.params.device ?? '';
+    const body = await readJsonBody(reqCtx.req);
+    const device = await runAuditedControlOp(
+      ctx,
+      reqCtx,
+      {
+        device: rawDevice.trim() || '*',
+        op: 'inventory',
+        action: 'update-device',
+        target: rawDevice.trim() || '*',
+        statusCode: 200,
+      },
+      async () => {
+        const validated = validateRemoteDeviceInput(
+          rawDevice,
+          body,
+          ctx.inventory.defaults.sshPort,
+        );
+        return ctx.inventoryStore.updateRemoteDevice(validated.hostname, validated);
+      },
+    );
+    sendJson(reqCtx.res, 200, { device });
+  });
+
+  router.add('DELETE', '/api/devices/:device', async (ctx, reqCtx) => {
+    const rawDevice = reqCtx.params.device ?? '';
+    const deleted = await runAuditedControlOp(
+      ctx,
+      reqCtx,
+      {
+        device: rawDevice.trim() || '*',
+        op: 'inventory',
+        action: 'delete-device',
+        target: rawDevice.trim() || '*',
+        statusCode: 200,
+      },
+      async () => {
+        const hostname = validateMagicDnsHostname(rawDevice);
+        await ctx.inventoryStore.deleteRemoteDevice(hostname);
+        return hostname;
+      },
+    );
+    sendJson(reqCtx.res, 200, { deleted });
   });
 }

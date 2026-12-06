@@ -6,3 +6,4 @@ export * from './security/command-safety.js';
 export * from './security/session-name.js';
 export * from './security/ops-policy.js';
 export * from './security/bind-address.js';
+export * from './security/hostname.js';
