@@ -405,7 +405,7 @@ export class Ssh2Transport implements SshTransport {
         ]);
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
       if (res.exitCode !== 0) {
-        if (/no server running|no sessions|can't find/i.test(res.stderr)) {
+        if (/no server running|no sessions|can't find|error connecting to .*No such file or directory/i.test(res.stderr)) {
           return [];
         }
         throw new Error(res.stderr.trim() || `tmux list-sessions failed with exit ${res.exitCode}`);
@@ -456,7 +456,7 @@ export class Ssh2Transport implements SshTransport {
     const conn = await this.connect(device);
     try {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
-      if (res.exitCode !== 0 && !/can't find session|no server running/i.test(res.stderr)) {
+      if (res.exitCode !== 0 && !/can't find session|no server running|error connecting to .*No such file or directory/i.test(res.stderr)) {
         throw new Error(res.stderr.trim() || `tmux kill-session failed with exit ${res.exitCode}`);
       }
     } finally {
