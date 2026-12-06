@@ -10,6 +10,7 @@
 - `deploy/launchd`: Primary macOS LaunchAgent (`dev.tailnet-console.agent.plist`, `install.sh`, `uninstall.sh`, `start-tailnet-console.sh`).
 - `deploy/tailnet-console.env.example`, `deploy/systemd/tailnet-console.service`, `Dockerfile`, `docker-compose.yml`: Env template and optional Linux/Docker hub deployment files.
 - `config/devices.yaml.example`: Tracked sample inventory. Never commit real `config/devices.yaml`.
+- `MCP_SETUP.md`: End-to-end hub-only and remote client-node MCP setup guide (keep in sync with `packages/mcp` and `README.md`).
 
 ## Hub, Node, and Client Architecture
 
@@ -47,6 +48,7 @@
 ### MCP Server (`@tailnet-console/mcp`) Usage Rules
 
 - Communicates solely with the backend over `TAILNET_CONSOLE_URL` (default `http://127.0.0.1:8420` for `local-dev`; set `http://<hub-tailnet-ip>:8420` in production).
+- **Lifecycle & deployment:** `packages/mcp` is a client-spawned `stdio` subprocess (not a standalone background daemon). Managed remote nodes never need MCP installed; optional remote MCP client nodes only need `@tailnet-console/shared` and `@tailnet-console/mcp` built (`npm run build -w @tailnet-console/shared && npm run build -w @tailnet-console/mcp`, see `MCP_SETUP.md`).
 - **Always call `list-devices` first** to discover exact MagicDNS hostnames, `transport`, `allowedOps`, and `allowedRoots`.
 - **Tool selection:**
   - `run-command` (`exec`): Stateless `argv: string[]` (never shell strings), structured `exitCode`/`stdout`/`stderr` (1 MiB output cap; backend caps `timeoutMs` at 120s, but the MCP HTTP client aborts at 35s — use `tmux` sessions for longer tasks).
