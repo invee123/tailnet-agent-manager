@@ -1,6 +1,6 @@
 import './styles.css';
 import type { DeviceSummary } from '@tailnet-console/shared';
-import { getWhoAmI, listDevices, listPendingRegistrations } from './api.js';
+import { deleteDevice, getWhoAmI, listDevices, listPendingRegistrations } from './api.js';
 import { DeviceIntakeView } from './device-intake-view.js';
 import { DevicePicker } from './device-picker.js';
 import { FilesView } from './files-view.js';
@@ -63,7 +63,20 @@ function selectDevice(device: DeviceSummary): void {
   filesView.setDevice(device);
 }
 
-const picker = new DevicePicker(deviceListEl, selectDevice);
+async function removeDevice(device: DeviceSummary): Promise<void> {
+  const label = `${device.displayName} (${device.hostname})`;
+  if (!window.confirm(`Remove ${label} from this hub?`)) return;
+  try {
+    await deleteDevice(device.hostname);
+    await refreshInventoryState();
+  } catch (err) {
+    showError(err instanceof Error ? err.message : 'Failed to remove device');
+  }
+}
+
+const picker = new DevicePicker(deviceListEl, selectDevice, (device) => {
+  void removeDevice(device);
+});
 
 function switchTab(tab: 'terminal' | 'files'): void {
   const isTerm = tab === 'terminal';

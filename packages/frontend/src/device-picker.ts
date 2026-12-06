@@ -7,6 +7,7 @@ export class DevicePicker {
   constructor(
     private readonly container: HTMLElement,
     private readonly onSelect: (device: DeviceSummary) => void,
+    private readonly onRemove: (device: DeviceSummary) => void,
   ) {}
 
   setDevices(devices: DeviceSummary[]): void {
@@ -45,9 +46,14 @@ export class DevicePicker {
     }
 
     for (const device of this.devices) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `device-card${device.hostname === this.selectedHostname ? ' selected' : ''}`;
+      const card = document.createElement('div');
+      const selected = device.hostname === this.selectedHostname ? ' selected' : '';
+      const removable = device.transport === 'ssh' ? ' has-remove' : '';
+      card.className = `device-card${selected}${removable}`;
+
+      const selectBtn = document.createElement('button');
+      selectBtn.type = 'button';
+      selectBtn.className = 'device-card-select';
 
       const title = document.createElement('div');
       title.className = 'device-title';
@@ -79,12 +85,24 @@ export class DevicePicker {
         chips.appendChild(chip);
       }
 
-      card.append(title, host, chips);
-      card.addEventListener('click', () => {
+      selectBtn.append(title, host, chips);
+      selectBtn.addEventListener('click', () => {
         this.selectedHostname = device.hostname;
         this.render();
         this.onSelect(device);
       });
+      card.appendChild(selectBtn);
+
+      if (device.transport === 'ssh') {
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'btn small danger device-card-remove';
+        removeBtn.textContent = 'Remove';
+        removeBtn.setAttribute('aria-label', `Remove ${device.displayName}`);
+        removeBtn.addEventListener('click', () => this.onRemove(device));
+        card.appendChild(removeBtn);
+      }
+
       this.container.appendChild(card);
     }
   }

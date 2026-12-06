@@ -131,14 +131,34 @@ body {
 }
 
 .device-card {
+  position: relative;
   width: 100%;
   text-align: left;
-  padding: 10px;
   background: var(--surface-alt);
   border: 1px solid var(--border);
   border-radius: 8px;
   color: var(--text);
+}
+
+.device-card-select {
+  width: 100%;
+  text-align: left;
+  padding: 10px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
   cursor: pointer;
+}
+
+.device-card.has-remove .device-title {
+  padding-right: 72px;
+}
+
+.device-card-remove {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 
 .device-card:hover {
