@@ -17,6 +17,7 @@ export interface BackendContext {
   authenticator: TailscaleAuthenticator;
   localApiClient: TailscaleLocalApiClient;
   allowPeerDiscovery: boolean;
+  sshPrivateKeyPath?: string;
   transport: SshTransport;
   audit: AuditLogger;
   frontendDistDir: string;

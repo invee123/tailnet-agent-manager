@@ -24,6 +24,7 @@ import type {
 const MAX_EXEC_OUTPUT_BYTES = 1024 * 1024;
 const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_WRITE_FILE_BYTES = 25 * 1024 * 1024;
+const REMOTE_TMUX_PATH_PREFIX = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; export PATH; ';
 
 export interface Ssh2TransportOptions {
   connectTimeoutMs: number;
@@ -394,12 +395,14 @@ export class Ssh2Transport implements SshTransport {
   async listSessions(device: DeviceSummary): Promise<TmuxSessionInfo[]> {
     const conn = await this.connect(device);
     try {
-      const cmd = buildSafePosixCommand([
-        'tmux',
-        'list-sessions',
-        '-F',
-        '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}',
-      ]);
+      const cmd =
+        REMOTE_TMUX_PATH_PREFIX +
+        buildSafePosixCommand([
+          'tmux',
+          'list-sessions',
+          '-F',
+          '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}',
+        ]);
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
       if (res.exitCode !== 0) {
         if (/no server running|no sessions|can't find/i.test(res.stderr)) {
@@ -435,7 +438,7 @@ export class Ssh2Transport implements SshTransport {
     if (cwd !== undefined) {
       args.push('-c', validateRemotePath(cwd, device.allowedRoots));
     }
-    const cmd = buildSafePosixCommand(args);
+    const cmd = REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(args);
     const conn = await this.connect(device);
     try {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
@@ -449,7 +452,7 @@ export class Ssh2Transport implements SshTransport {
 
   async killSession(device: DeviceSummary, sessionName: string): Promise<void> {
     const validName = validateSessionName(sessionName);
-    const cmd = buildSafePosixCommand(['tmux', 'kill-session', '-t', validName]);
+    const cmd = REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(['tmux', 'kill-session', '-t', validName]);
     const conn = await this.connect(device);
     try {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
@@ -471,7 +474,7 @@ export class Ssh2Transport implements SshTransport {
     const conn = await this.connect(device);
 
     const stream = await new Promise<ClientChannel>((resolve, reject) => {
-      const command = `exec tmux new -A -s ${quotePosixArg(validName)}`;
+      const command = `${REMOTE_TMUX_PATH_PREFIX}exec tmux new -A -s ${quotePosixArg(validName)}`;
       conn.exec(
         command,
         { pty: { term: 'xterm-256color', cols, rows } },

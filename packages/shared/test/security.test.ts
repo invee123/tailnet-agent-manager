@@ -33,6 +33,23 @@ describe('validateRemotePath', () => {
     });
     assert.throws(() => validateRemotePath('/etc/shadow', roots), SecurityError);
   });
+
+  it('fails closed when allowedRoots is empty and still normalizes when omitted', () => {
+    assert.throws(() => validateRemotePath('/home/alice', []), (err) => {
+      return err instanceof SecurityError && err.statusCode === 403;
+    });
+    assert.equal(validateRemotePath('/home/alice//notes/'), '/home/alice/notes');
+  });
+
+  it('supports Windows OpenSSH SFTP drive-letter paths', () => {
+    const winRoots = ['/C:/Users/alice/Projects'];
+    assert.equal(
+      validateRemotePath('/C:/Users/alice/Projects/app/src', winRoots),
+      '/C:/Users/alice/Projects/app/src',
+    );
+    assert.throws(() => validateRemotePath('/C:/Users/alice/Projects2/app', winRoots), SecurityError);
+    assert.throws(() => validateRemotePath('/C:/Users/alice/Projects/../.ssh', winRoots), SecurityError);
+  });
 });
 
 describe('validateArgv & buildSafePosixCommand', () => {

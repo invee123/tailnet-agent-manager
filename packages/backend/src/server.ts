@@ -88,6 +88,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
     authenticator,
     localApiClient,
     allowPeerDiscovery,
+    sshPrivateKeyPath: options.env.sshPrivateKeyPath,
     transport,
     audit,
     frontendDistDir: options.env.frontendDistDir,

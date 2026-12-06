@@ -5,8 +5,11 @@ import type {
   FileListResponse,
   FileReadResponse,
   FileWriteResponse,
+  HubSshPublicKeyResponse,
   PendingDeviceRegistration,
   SessionStartResponse,
+  SshProbeRequest,
+  SshProbeResult,
   TailscaleIdentity,
   TailscalePeerInfo,
   TmuxSessionInfo,
@@ -104,6 +107,25 @@ export async function rejectRegistration(hostname: string): Promise<void> {
   await fetchJson(`/api/registrations/${encodeURIComponent(hostname)}`, {
     method: 'DELETE',
   });
+}
+
+export async function getHubSshPublicKey(): Promise<HubSshPublicKeyResponse> {
+  return fetchJson<HubSshPublicKeyResponse>('/api/enrollment/ssh-pubkey');
+}
+
+export async function testPendingRegistration(
+  hostname: string,
+  body: SshProbeRequest,
+): Promise<SshProbeResult> {
+  const data = await fetchJson<{ result: SshProbeResult }>(
+    `/api/registrations/${encodeURIComponent(hostname)}/test`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  return data.result;
 }
 
 export async function listSessions(device: string): Promise<TmuxSessionInfo[]> {

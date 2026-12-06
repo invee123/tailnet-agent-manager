@@ -7,6 +7,7 @@ SSH_PORT=22
 DISPLAY_NAME="$(hostname -s 2>/dev/null || hostname)"
 HOSTNAME_OVERRIDE=""
 NOTES=""
+INSTALL_HUB_KEY=0
 declare -a ROOTS=()
 declare -a OPS=()
 declare -a TAGS=()
@@ -24,10 +25,11 @@ Options:
   --port <sshPort>    SSH port (default: 22)
   --name <label>      Display name shown in the hub UI (default: hostname -s)
   --hostname <fqdn>   Explicit MagicDNS hostname (optional; verified by WhoIs)
-  --root <path>       Suggested allowed root path (repeatable; default: $HOME)
-  --op <op>           Suggested op: exec | files-read | files-write | sessions (repeatable)
+  --root <path>       Suggested allowed root path (repeatable; default: $HOME/Projects)
+  --op <op>           Suggested op: exec | files-read | files-write | sessions (repeatable; default: exec, files-read)
   --tag <tag>         Suggested tag (repeatable)
   --notes <text>      Optional note shown in the hub approval queue
+  --install-hub-key   Fetch the hub's SSH public key (/api/enrollment/ssh-pubkey) and add it to ~/.ssh/authorized_keys
   -h, --help          Show this help
 EOF
 }
@@ -70,6 +72,10 @@ while [ "$#" -gt 0 ]; do
       NOTES="${2:-}"
       shift 2
       ;;
+    --install-hub-key)
+      INSTALL_HUB_KEY=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -94,11 +100,11 @@ if ! [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || [ "$SSH_PORT" -lt 1 ] || [ "$SSH_PORT" -gt
 fi
 
 if [ "${#ROOTS[@]}" -eq 0 ] && [ -n "${HOME:-}" ]; then
-  ROOTS+=("$HOME")
+  ROOTS+=("$HOME/Projects")
 fi
 
 if [ "${#OPS[@]}" -eq 0 ]; then
-  OPS=("exec" "files-read" "files-write" "sessions")
+  OPS=("exec" "files-read")
 fi
 
 UNAME_S="$(uname -s 2>/dev/null || echo unknown)"
@@ -178,6 +184,59 @@ PY
   echo "Error: python3 or jq is required to encode registration JSON safely." >&2
   exit 1
 }
+
+install_hub_ssh_key() {
+  local pubkey_url="${HUB_URL%/}/api/enrollment/ssh-pubkey"
+  local key_json=""
+  local pubkey=""
+
+  if ! key_json="$(curl -fsS "$pubkey_url")"; then
+    echo "Warning: could not fetch hub SSH public key from ${pubkey_url}" >&2
+    return 1
+  fi
+
+  if command -v python3 >/dev/null 2>&1; then
+    pubkey="$(printf '%s' "$key_json" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d.get("publicKey","") if d.get("configured") else "")')"
+  elif command -v jq >/dev/null 2>&1; then
+    pubkey="$(printf '%s' "$key_json" | jq -r 'if .configured then (.publicKey // "") else "" end')"
+  else
+    echo "Error: python3 or jq is required to parse hub SSH public key JSON." >&2
+    return 1
+  fi
+
+  if [ -z "$pubkey" ]; then
+    echo "Hub has no SSH public key configured (using Tailscale SSH or ssh-agent); skipping authorized_keys."
+    return 0
+  fi
+
+  if printf '%s' "$pubkey" | grep -qi 'PRIVATE KEY'; then
+    echo "Error: refusing invalid key response containing PRIVATE KEY." >&2
+    return 1
+  fi
+
+  local line_count
+  line_count="$(printf '%s\n' "$pubkey" | wc -l | tr -d ' ')"
+  if [ "$line_count" -ne 1 ] || ! printf '%s\n' "$pubkey" | grep -Eq '^(ssh-(ed25519|rsa)|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com)[[:space:]]+[A-Za-z0-9+/=]+([[:space:]].*)?$'; then
+    echo "Error: unexpected OpenSSH public key format returned by hub." >&2
+    return 1
+  fi
+
+  mkdir -p "$HOME/.ssh"
+  chmod 700 "$HOME/.ssh"
+  touch "$HOME/.ssh/authorized_keys"
+  chmod 600 "$HOME/.ssh/authorized_keys"
+
+  if grep -qxF "$pubkey" "$HOME/.ssh/authorized_keys"; then
+    echo "Hub SSH public key is already authorized in ~/.ssh/authorized_keys."
+  else
+    printf '%s\n' "$pubkey" >> "$HOME/.ssh/authorized_keys"
+    echo "Added hub SSH public key to ~/.ssh/authorized_keys."
+  fi
+}
+
+if [ "$INSTALL_HUB_KEY" -eq 1 ]; then
+  install_hub_ssh_key
+fi
 
 PAYLOAD="$(build_json_payload)"
 TARGET_URL="${HUB_URL%/}/api/registrations"

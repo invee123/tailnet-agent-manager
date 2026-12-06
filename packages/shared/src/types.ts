@@ -178,3 +178,31 @@ export interface ApproveRegistrationRequest {
   allowedOps?: DeviceOp[];
   allowedRoots?: string[];
 }
+
+export interface HubSshPublicKeyResponse {
+  configured: boolean;
+  publicKey?: string;
+  fingerprint?: string;
+  keyType?: string;
+}
+
+export interface SshProbeRequest {
+  sshUser?: string;
+  sshPort?: number;
+  allowedRoots?: string[];
+  checkTmux?: boolean;
+}
+
+export interface SshProbeResult {
+  ok: boolean;
+  hostname: string;
+  sshUser: string;
+  sshPort: number;
+  latencyMs: number;
+  sshOk: boolean;
+  sftpOk: boolean;
+  tmuxOk?: boolean;
+  checkedRoot?: string;
+  resolvedRoot?: string;
+  error?: string;
+}

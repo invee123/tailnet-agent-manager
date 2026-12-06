@@ -9,10 +9,13 @@ import {
   addDevice,
   approveRegistration,
   deleteDevice,
+  getHubSshPublicKey,
   listTailscalePeers,
   rejectRegistration,
+  testPendingRegistration,
   updateDevice,
 } from './api.js';
+import { createEnrollmentSnippetsSection } from './enrollment-snippets.js';
 
 function parseLines(raw: string): string[] {
   return raw
@@ -31,10 +34,26 @@ function parseTags(raw: string): string[] {
 function defaultRootsForOs(osName: string, sshUser: string): string[] {
   const lower = osName.toLowerCase();
   const user = sshUser || 'user';
-  if (lower.includes('mac') || lower.includes('darwin') || lower.includes('win')) {
-    return [`/Users/${user}`];
+  if (lower.includes('win')) {
+    return [`/C:/Users/${user}/Projects`];
   }
-  return [`/home/${user}`];
+  if (lower.includes('mac') || lower.includes('darwin')) {
+    return [`/Users/${user}/Projects`];
+  }
+  return [`/home/${user}/Projects`];
+}
+
+function getBroadRootsWarning(roots: string[]): string | null {
+  if (roots.length === 0) {
+    return 'At least one Allowed Root path is required before approving.';
+  }
+  const hasBroadRoot = roots.some(
+    (root) => root === '/' || /^\/(?:home|Users)\/[^/]+$/.test(root),
+  );
+  if (hasBroadRoot) {
+    return 'Broad root detected (/ or home directory); consider narrowing to a project folder (e.g. ~/Projects).';
+  }
+  return null;
 }
 
 export class DeviceIntakeView {
@@ -88,7 +107,11 @@ export class DeviceIntakeView {
     scriptHint.className = 'muted-text';
     scriptHint.textContent =
       'Run one of these on any remote Linux, macOS, or Windows node connected to your tailnet. Tailscale WhoIs automatically verifies its identity.';
-    scriptSection.append(scriptTitle, scriptHint, this.buildSnippetRows());
+    const snippetsSection = createEnrollmentSnippetsSection(window.location.origin);
+    scriptSection.append(scriptTitle, scriptHint, snippetsSection.element);
+    void getHubSshPublicKey()
+      .then((info) => snippetsSection.updateHubKey(info))
+      .catch(() => undefined);
 
     const manualSection = document.createElement('section');
     manualSection.className = 'card-section';
@@ -146,7 +169,7 @@ export class DeviceIntakeView {
     this.rootsTextarea = document.createElement('textarea');
     this.rootsTextarea.className = 'input textarea';
     this.rootsTextarea.rows = 3;
-    this.rootsTextarea.placeholder = '/home/alice\n/srv/projects';
+    this.rootsTextarea.placeholder = '/home/alice/Projects\n/srv/projects';
 
     const opsRow = document.createElement('div');
     opsRow.className = 'ops-row';
@@ -219,56 +242,6 @@ export class DeviceIntakeView {
     span.textContent = labelText;
     label.append(span, control);
     return label;
-  }
-
-  private buildSnippetRows(): HTMLElement {
-    const wrap = document.createElement('div');
-    wrap.className = 'snippet-list';
-    const baseUrl = window.location.origin;
-
-    const bashCmd =
-      `curl -sS -X POST ${baseUrl}/api/registrations -H 'Content-Type: application/json' ` +
-      `-d "{\\"displayName\\":\\"$(hostname -s)\\",\\"os\\":\\"$(uname -s)\\",\\"sshUser\\":\\"$(whoami)\\",\\"sshPort\\":22,\\"suggestedRoots\\":[\\"$HOME\\"],\\"suggestedOps\\":[\\"exec\\",\\"files-read\\",\\"files-write\\",\\"sessions\\"]}"`;
-
-    const psCmd =
-      `$body = @{ displayName = $env:COMPUTERNAME; os = "windows"; sshUser = $env:USERNAME; sshPort = 22; suggestedRoots = @("/Users/$env:USERNAME"); suggestedOps = @("exec","files-read") } | ConvertTo-Json; ` +
-      `Invoke-RestMethod -Method Post -Uri "${baseUrl}/api/registrations" -ContentType "application/json" -Body $body`;
-
-    const helperCmd = `./scripts/register-device.sh --hub ${baseUrl} --user $(whoami) --root "$HOME"`;
-
-    for (const [title, cmd] of [
-      ['Linux / macOS one-liner', bashCmd],
-      ['Repo helper script', helperCmd],
-      ['Windows PowerShell one-liner', psCmd],
-    ] as const) {
-      const row = document.createElement('div');
-      row.className = 'snippet-row';
-      const head = document.createElement('div');
-      head.className = 'snippet-head';
-      const label = document.createElement('strong');
-      label.textContent = title;
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'btn small';
-      copyBtn.textContent = 'Copy';
-      copyBtn.addEventListener('click', () => {
-        void navigator.clipboard?.writeText(cmd).then(() => {
-          copyBtn.textContent = 'Copied';
-          window.setTimeout(() => {
-            copyBtn.textContent = 'Copy';
-          }, 1500);
-        });
-      });
-      head.append(label, copyBtn);
-
-      const code = document.createElement('pre');
-      code.className = 'snippet-code';
-      code.textContent = cmd;
-      row.append(head, code);
-      wrap.appendChild(row);
-    }
-
-    return wrap;
   }
 
   setState(devices: DeviceSummary[], registrations: PendingDeviceRegistration[]): void {
@@ -474,11 +447,30 @@ export class DeviceIntakeView {
       rootsBox.rows = 2;
       rootsBox.value = reg.suggestedRoots.join('\n');
 
+      const rootsWarnEl = document.createElement('div');
+      rootsWarnEl.className = 'warn-text hidden';
+      const syncRootsWarning = () => {
+        const warning = getBroadRootsWarning(parseLines(rootsBox.value));
+        if (warning) {
+          rootsWarnEl.textContent = warning;
+          rootsWarnEl.classList.remove('hidden');
+        } else {
+          rootsWarnEl.textContent = '';
+          rootsWarnEl.classList.add('hidden');
+        }
+      };
+      rootsBox.addEventListener('input', syncRootsWarning);
+      syncRootsWarning();
+
+      const rootsFieldWrap = document.createElement('div');
+      rootsFieldWrap.className = 'form-field';
+      rootsFieldWrap.append(rootsBox, rootsWarnEl);
+
       grid.append(
         this.makeField('SSH User', userInput),
         this.makeField('SSH Port', portInput),
         this.makeField('Allowed Operations (requested by node)', opsRow),
-        this.makeField('Allowed Roots', rootsBox),
+        this.makeField('Allowed Roots', rootsFieldWrap),
       );
 
       if (reg.notes) {
@@ -490,20 +482,72 @@ export class DeviceIntakeView {
         card.append(head, grid);
       }
 
+      const probeStatusEl = document.createElement('div');
+      probeStatusEl.className = 'probe-status hidden';
+
       const actions = document.createElement('div');
       actions.className = 'toolbar';
+
+      const testBtn = document.createElement('button');
+      testBtn.type = 'button';
+      testBtn.className = 'btn';
+      testBtn.textContent = 'Test SSH';
+      testBtn.addEventListener('click', () => {
+        const sshPort = Number(portInput.value || 22);
+        const allowedRoots = parseLines(rootsBox.value);
+        const checkTmux = Boolean(opMap.get('sessions')?.checked);
+        testBtn.disabled = true;
+        probeStatusEl.className = 'probe-status';
+        probeStatusEl.textContent = 'Testing SSH connection...';
+        void testPendingRegistration(reg.hostname, {
+          sshUser: userInput.value.trim(),
+          sshPort,
+          allowedRoots,
+          checkTmux,
+        })
+          .then((res) => {
+            if (res.ok) {
+              const parts = ['SSH OK'];
+              if (res.sftpOk) {
+                parts.push(res.resolvedRoot ? `SFTP OK (${res.resolvedRoot})` : 'SFTP OK');
+              }
+              if (res.tmuxOk !== undefined) {
+                parts.push(res.tmuxOk ? 'tmux OK' : 'tmux missing');
+              }
+              parts.push(`${res.latencyMs}ms`);
+              probeStatusEl.className = 'probe-status probe-ok';
+              probeStatusEl.textContent = parts.join(' • ');
+            } else {
+              probeStatusEl.className = 'probe-status probe-fail';
+              probeStatusEl.textContent = `SSH probe failed: ${res.error ?? 'Unknown error'}`;
+            }
+          })
+          .catch((err) => {
+            probeStatusEl.className = 'probe-status probe-fail';
+            probeStatusEl.textContent = `SSH probe error: ${err instanceof Error ? err.message : 'Request failed'}`;
+          })
+          .finally(() => {
+            testBtn.disabled = false;
+          });
+      });
+
       const approveBtn = document.createElement('button');
       approveBtn.type = 'button';
       approveBtn.className = 'btn primary';
       approveBtn.textContent = 'Approve & Add Device';
       approveBtn.addEventListener('click', () => {
         const allowedOps = ALL_DEVICE_OPS.filter((op) => opMap.get(op)?.checked);
+        const allowedRoots = parseLines(rootsBox.value);
+        if (allowedRoots.length === 0) {
+          this.onError('At least one Allowed Root path is required before approving.');
+          return;
+        }
         const sshPort = Number(portInput.value || 22);
         void approveRegistration(reg.hostname, {
           sshUser: userInput.value.trim(),
           sshPort,
           allowedOps,
-          allowedRoots: parseLines(rootsBox.value),
+          allowedRoots,
         })
           .then(() => this.onInventoryChanged())
           .catch((err) =>
@@ -523,8 +567,8 @@ export class DeviceIntakeView {
           );
       });
 
-      actions.append(approveBtn, rejectBtn);
-      card.appendChild(actions);
+      actions.append(testBtn, approveBtn, rejectBtn);
+      card.append(actions, probeStatusEl);
       this.pendingWrap.appendChild(card);
     }
   }

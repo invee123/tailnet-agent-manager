@@ -308,6 +308,13 @@ export function validateRemoteDeviceInput(
 
   const allowedOps = parseValidatedOps(raw.allowedOps ?? [], 'allowedOps');
   const allowedRoots = parseValidatedRoots(raw.allowedRoots ?? [], 'allowedRoots');
+  if (allowedRoots.length === 0) {
+    throw new SecurityError(
+      'ALLOWED_ROOTS_REQUIRED',
+      'At least one allowedRoots path is required for remote ssh devices',
+      400,
+    );
+  }
   const tags = parseValidatedTags(raw.tags, 'tags');
 
   return {

@@ -91,10 +91,11 @@ Once the hub is running, remote devices can be onboarded without manually editin
 2. **Remote Self-Registration + Pending Approval Queue (`POST /api/registrations`):**
    - On any remote tailnet node, run [scripts/register-device.sh](scripts/register-device.sh) (or copy the Bash/PowerShell one-liner from the hub's **Add / Enroll** tab):
      ```bash
-     ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME"
+     ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME/Projects" --install-hub-key
      ```
-   - In `tailscale-whois` mode, the hub binds the submission's MagicDNS hostname strictly to the caller's WhoIs `Node.Name` (`403` on mismatch), stores it in `PENDING_DEVICES_PATH` (`pending-devices.json`), and prevents a remote device from approving its own registration (`403` on self-approval).
-   - Review `allowedOps` and `allowedRoots` on the hub UI (**Pending Remote Approvals**) and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
+   - Defaults follow least privilege (`$HOME/Projects` and `exec`, `files-read`; pass `--op files-write` / `--op sessions` when needed). Pass `--install-hub-key` to fetch the hub's public key from `GET /api/enrollment/ssh-pubkey` (when `SSH_PRIVATE_KEY_PATH` is set) and append it idempotently to `~/.ssh/authorized_keys`.
+   - In `tailscale-whois` mode, the hub binds the submission's MagicDNS hostname strictly to the caller's WhoIs `Node.Name` (`403` on mismatch), stores it in `PENDING_DEVICES_PATH` (`pending-devices.json`), and prevents a remote device from approving or probing its own registration (`403` on self-approval).
+   - Review `allowedOps` and `allowedRoots` (non-empty required for remote devices) on the hub UI (**Pending Remote Approvals**), click **Test SSH** (`POST /api/registrations/:hostname/test`) to verify SSH/SFTP/`tmux` connectivity before approving, and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
 
 ## Local Development (No Real Devices Required)
 

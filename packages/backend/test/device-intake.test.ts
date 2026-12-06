@@ -7,6 +7,7 @@ import path from 'node:path';
 import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import ssh2 from 'ssh2';
 import { TailscaleLocalApiClient } from '../src/auth/tailscale-whois.js';
 import { loadDevicesInventory, parseDevicesInventoryYaml } from '../src/config/devices.js';
 import { loadBackendEnv } from '../src/config/env.js';
@@ -185,6 +186,25 @@ describe('remote device intake, persistence, peer discovery, and WhoIs enrollmen
         method: 'DELETE',
       });
       assert.equal(localDelete.status, 403);
+
+      // Refuses remote devices with empty allowedRoots
+      const emptyRootsCreate = await fetch(`${baseUrl}/api/devices`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          hostname: 'empty-roots.tailnet-test.ts.net',
+          sshUser: 'alice',
+          allowedOps: ['files-read'],
+          allowedRoots: [],
+        }),
+      });
+      assert.equal(emptyRootsCreate.status, 400);
+
+      // Returns configured: false when SSH_PRIVATE_KEY_PATH is unset
+      const pubkeyUnsetRes = await fetch(`${baseUrl}/api/enrollment/ssh-pubkey`);
+      assert.equal(pubkeyUnsetRes.status, 200);
+      const pubkeyUnsetJson = (await pubkeyUnsetRes.json()) as { configured: boolean };
+      assert.equal(pubkeyUnsetJson.configured, false);
 
       // Creates a remote SSH device and persists to YAML
       const createRes = await fetch(`${baseUrl}/api/devices`, {
@@ -405,6 +425,64 @@ describe('remote device intake, persistence, peer discovery, and WhoIs enrollmen
       assert.equal(reloadedStore.list().length, 1);
       assert.equal(reloadedStore.get('linux-dev.tailnet-test.ts.net')?.sshUser, 'alice');
 
+      // Remote peer cannot probe its own registration -> 403
+      const selfProbeRes = await dispatchThroughHttpServer(server.httpServer, {
+        method: 'POST',
+        url: '/api/registrations/linux-dev.tailnet-test.ts.net/test',
+        remoteAddress: '100.64.0.55',
+        remotePort: 50004,
+        body: {},
+      });
+      assert.equal(selfProbeRes.statusCode, 403);
+
+      // Hub probes pending registration -> 200 ok with SFTP + tmux verified
+      const probeOkRes = await dispatchThroughHttpServer(server.httpServer, {
+        method: 'POST',
+        url: '/api/registrations/linux-dev.tailnet-test.ts.net/test',
+        remoteAddress: '100.64.0.1',
+        remotePort: 50004,
+        body: {
+          allowedRoots: ['/home/alice/Projects'],
+          checkTmux: true,
+        },
+      });
+      assert.equal(probeOkRes.statusCode, 200);
+      const probeOkResult = probeOkRes.json.result as Record<string, unknown>;
+      assert.equal(probeOkResult.ok, true);
+      assert.equal(probeOkResult.sshOk, true);
+      assert.equal(probeOkResult.sftpOk, true);
+      assert.equal(probeOkResult.tmuxOk, true);
+      assert.equal(probeOkResult.resolvedRoot, '/home/alice/Projects');
+
+      // Hub probes nonexistent root -> 200 with ok: false and error message
+      const probeFailRes = await dispatchThroughHttpServer(server.httpServer, {
+        method: 'POST',
+        url: '/api/registrations/linux-dev.tailnet-test.ts.net/test',
+        remoteAddress: '100.64.0.1',
+        remotePort: 50004,
+        body: {
+          allowedRoots: ['/home/alice/DoesNotExist'],
+          checkTmux: false,
+        },
+      });
+      assert.equal(probeFailRes.statusCode, 200);
+      const probeFailResult = probeFailRes.json.result as Record<string, unknown>;
+      assert.equal(probeFailResult.ok, false);
+      assert.equal(typeof probeFailResult.error, 'string');
+
+      // Approving with empty allowedRoots fails closed -> 400
+      const emptyApproveRes = await dispatchThroughHttpServer(server.httpServer, {
+        method: 'POST',
+        url: '/api/registrations/linux-dev.tailnet-test.ts.net/approve',
+        remoteAddress: '100.64.0.1',
+        remotePort: 50004,
+        body: {
+          allowedOps: ['files-read'],
+          allowedRoots: [],
+        },
+      });
+      assert.equal(emptyApproveRes.statusCode, 400);
+
       // Remote peer cannot approve its own registration -> 403
       const selfApproveRes = await dispatchThroughHttpServer(server.httpServer, {
         method: 'POST',
@@ -465,12 +543,89 @@ describe('remote device intake, persistence, peer discovery, and WhoIs enrollmen
       await server.context.audit.flush();
       const auditText = await fs.readFile(auditPath, 'utf8');
       assert.match(auditText, /"action":"submit-registration"/);
+      assert.match(auditText, /"action":"test-registration-ssh"/);
       assert.match(auditText, /"action":"approve-registration"/);
       assert.match(auditText, /"action":"reject-registration"/);
       assert.equal(auditText.includes('test-proof-token'), false);
     } finally {
       await server.stop();
       await closeHttp(fakeLocalApi);
+    }
+  });
+
+  it('serves hub SSH public key from .pub sibling or private key without leaking private key bytes', async () => {
+    const workDir = path.join(TMP_DIR, 'hub-pubkey');
+    await fs.mkdir(workDir, { recursive: true });
+    const devicesPath = path.join(workDir, 'devices.yaml');
+    const pendingPath = path.join(workDir, 'pending-devices.json');
+    const auditPath = path.join(workDir, 'audit.jsonl');
+    const keyPath = path.join(workDir, 'id_ed25519');
+    const pubPath = `${keyPath}.pub`;
+    await fs.writeFile(devicesPath, BASE_DEVICES_YAML, 'utf8');
+
+    const { private: privateKey } = ssh2.utils.generateKeyPairSync('ed25519');
+    await fs.writeFile(keyPath, privateKey, { mode: 0o600 });
+
+    const inventory = await loadDevicesInventory(devicesPath);
+    const inventoryStore = new InventoryStore(inventory, devicesPath);
+    const registrationStore = new RegistrationStore(pendingPath);
+    await registrationStore.load();
+
+    const env = loadBackendEnv({
+      ...process.env,
+      TAILNET_CONSOLE_AUTH_MODE: 'local-dev',
+      TAILNET_CONSOLE_SSH_MODE: 'mock',
+      TAILNET_CONSOLE_PORT: '0',
+      DEVICES_CONFIG_PATH: devicesPath,
+      PENDING_DEVICES_PATH: pendingPath,
+      AUDIT_LOG_PATH: auditPath,
+      SSH_PRIVATE_KEY_PATH: keyPath,
+    });
+
+    const server = createBackendServer({
+      env,
+      host: '127.0.0.1',
+      inventory,
+      inventoryStore,
+      registrationStore,
+    });
+    const addr = await server.start();
+    const baseUrl = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      // 1. Derives public key from PEM private key when .pub sibling does not exist
+      const derivedRes = await fetch(`${baseUrl}/api/enrollment/ssh-pubkey`);
+      assert.equal(derivedRes.status, 200);
+      const derivedText = await derivedRes.text();
+      assert.equal(derivedText.includes('PRIVATE KEY'), false);
+      const derived = JSON.parse(derivedText) as {
+        configured: boolean;
+        publicKey?: string;
+        fingerprint?: string;
+        keyType?: string;
+      };
+      assert.equal(derived.configured, true);
+      assert.equal(derived.keyType, 'ssh-ed25519');
+      assert.match(derived.publicKey ?? '', /^ssh-ed25519 [A-Za-z0-9+/=]+$/);
+      assert.match(derived.fingerprint ?? '', /^SHA256:[A-Za-z0-9+/]+$/);
+
+      // 2. Prefers explicit .pub sibling file when present
+      const siblingLine = `${derived.publicKey} tailnet-console-test`;
+      await fs.writeFile(pubPath, `${siblingLine}\n`, 'utf8');
+      const siblingRes = await fetch(`${baseUrl}/api/enrollment/ssh-pubkey`);
+      assert.equal(siblingRes.status, 200);
+      const sibling = (await siblingRes.json()) as {
+        configured: boolean;
+        publicKey?: string;
+        fingerprint?: string;
+        keyType?: string;
+      };
+      assert.equal(sibling.configured, true);
+      assert.equal(sibling.publicKey, siblingLine);
+      assert.equal(sibling.fingerprint, derived.fingerprint);
+      assert.equal(sibling.keyType, 'ssh-ed25519');
+    } finally {
+      await server.stop();
     }
   });
 });

@@ -27,8 +27,11 @@ function normalizeAbsolutePosixPath(rawPath: string): string {
 }
 
 export function isPathWithinRoots(normalizedPath: string, allowedRoots?: readonly string[]): boolean {
-  if (!allowedRoots || allowedRoots.length === 0) {
+  if (allowedRoots === undefined) {
     return true;
+  }
+  if (allowedRoots.length === 0) {
+    return false;
   }
   return allowedRoots.some((root) => {
     const normalizedRoot = normalizeAbsolutePosixPath(root);

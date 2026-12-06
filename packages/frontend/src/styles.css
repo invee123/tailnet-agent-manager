@@ -506,3 +506,27 @@ body {
   font-size: 13px;
   margin-bottom: 2px;
 }
+
+.warn-text {
+  font-size: 11px;
+  color: #d29922;
+}
+
+.probe-status {
+  font-family: var(--mono);
+  font-size: 12px;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.probe-ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.probe-fail {
+  border-color: var(--danger);
+  color: var(--danger);
+}
