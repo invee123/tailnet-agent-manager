@@ -426,7 +426,7 @@ devices:
         res.end('unauthorized');
         return;
       }
-      if (req.headers.host !== 'local-tailscaled.pipe') {
+      if (req.headers.host !== 'local-tailscaled.sock') {
         res.writeHead(400);
         res.end('unexpected host');
         return;

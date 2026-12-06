@@ -56,6 +56,8 @@ npm run build
 node packages/mcp/dist/index.js < /dev/null
 ```
 
+In Windows PowerShell, run `"" | node packages/mcp/dist/index.js` for the smoke test.
+
 Install `tmux` only if this hub should serve local `sessions` (macOS: `brew install tmux`; Linux: the distro package, for example `sudo apt install tmux`). Native Windows hubs support `exec` and files, not local `tmux` sessions.
 
 Expected output from the smoke test:
@@ -111,7 +113,7 @@ A Linux service account or container can use [deploy/systemd/tailnet-console.ser
 - Never use `TAILNET_CONSOLE_AUTH_MODE=local-dev` or `TAILNET_CONSOLE_SSH_MODE=mock` in production.
 - Never copy `/Library/Tailscale/sameuserproof-*` tokens into env files, plists, or configs. On macOS the backend reads that proof token at runtime. Linux and Windows do not use that file.
 
-### Option B: Local Mock/Dev Testing (Development Only)
+### Local mock/dev testing (development only)
 
 ```bash
 npm run dev
@@ -151,13 +153,13 @@ Where to paste this:
 
 Use this topology if you want an AI agent or local model running on **another** Tailscale machine (a laptop, Linux workstation, or Windows PC) to interact with the hub's managed devices without placing SSH keys, `devices.yaml`, or a backend daemon on that client machine.
 
-The hub backend authenticates every incoming HTTP/WebSocket call against Tailscale LocalAPI WhoIs, enforces `auth.allowedUsers` / `auth.allowedTags` and per-device `allowedOps` / `allowedRoots`, and records the remote caller's Tailscale identity in `audit.jsonl`.
+The hub backend authenticates every incoming HTTP/WebSocket call against Tailscale LocalAPI WhoIs, enforces `auth.allowedUsers`, `auth.allowedTags`, and `auth.allowedNodes` along with per-device `allowedOps` / `allowedRoots`, and records the remote caller's Tailscale identity in `audit.jsonl`.
 
 ### 1. Prerequisites on the Remote Client Node
 
 - **Node.js >= 22** installed on the client node.
 - **Tailscale** running and connected to the same tailnet as the hub.
-- **Hub policy allows the caller:** The user/tags in `devices.yaml` (`auth.allowedUsers` / `auth.allowedTags`) permit the client node's Tailscale identity.
+- **Hub policy allows the caller:** The user, tags, and node in `devices.yaml` (`auth.allowedUsers`, `auth.allowedTags`, `auth.allowedNodes`) permit the client node's Tailscale identity.
 - **Tailscale ACLs:** Allow TCP port `8420` (or your configured `TAILNET_CONSOLE_PORT`) from the client node to the hub's Tailscale IP.
 
 ### 2. Minimal Client-Node Build (No Backend, SSH, or `tmux` Needed)

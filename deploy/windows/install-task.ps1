@@ -20,7 +20,7 @@ if (-not $Node) {
 }
 
 $TaskName = 'TailnetConsoleHub'
-$Arg = "-NoProfile -ExecutionPolicy Bypass -File `"$StartScript`" -Node `"$Node`""
+$Arg = "-NoProfile -ExecutionPolicy Bypass -File `"$StartScript`" -Node `"$Node`" -EnvFile `"$EnvFile`""
 Write-Host "Task: $TaskName"
 Write-Host "Action: powershell.exe $Arg"
 Write-Host "Env file: $EnvFile"

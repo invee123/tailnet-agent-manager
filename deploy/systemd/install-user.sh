@@ -78,17 +78,20 @@ if [ "$DRY_RUN" -eq 0 ] && [ ! -f "$REPO_DIR/packages/backend/dist/index.js" ]; 
   exit 1
 fi
 
+if [ "$DRY_RUN" -eq 0 ] && [ ! -f "$ENV_FILE" ]; then
+  echo "Missing $ENV_FILE. Copy $REPO_DIR/deploy/tailnet-console.env.example to $ENV_FILE (chmod 0640) first." >&2
+  exit 1
+fi
+
 UNIT_BODY="$(cat <<EOF
 [Unit]
 Description=Tailnet Console hub (local model host)
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=simple
 EnvironmentFile=${ENV_FILE}
 WorkingDirectory=${REPO_DIR}
-ExecStart=${NODE_BIN} ${REPO_DIR}/packages/backend/dist/index.js
+ExecStart="${NODE_BIN}" "${REPO_DIR}/packages/backend/dist/index.js"
 Restart=on-failure
 RestartSec=5
 

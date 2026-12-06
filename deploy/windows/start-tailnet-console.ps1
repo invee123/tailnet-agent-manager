@@ -1,13 +1,14 @@
 # Load ~/.config/tailnet-console/env and start the hub backend.
 # Named-pipe LocalAPI auth is the Windows default; do not put secrets in the env file.
 param(
-  [string]$Node
+  [string]$Node,
+  [string]$EnvFile
 )
 
 $ErrorActionPreference = 'Stop'
 
 $RepoDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-$EnvFile = if ($env:TAILNET_CONSOLE_ENV_FILE) { $env:TAILNET_CONSOLE_ENV_FILE } else { Join-Path $env:USERPROFILE '.config\tailnet-console\env' }
+$ResolvedEnvFile = if ($EnvFile) { $EnvFile } elseif ($env:TAILNET_CONSOLE_ENV_FILE) { $env:TAILNET_CONSOLE_ENV_FILE } else { Join-Path $env:USERPROFILE '.config\tailnet-console\env' }
 $NodeBin = if ($Node) { $Node } elseif ($env:NODE_BIN) { $env:NODE_BIN } else { (Get-Command node -ErrorAction SilentlyContinue).Source }
 $Entry = Join-Path $RepoDir 'packages\backend\dist\index.js'
 
@@ -37,6 +38,6 @@ function Import-TailnetEnvFile([string]$Path) {
   }
 }
 
-Import-TailnetEnvFile $EnvFile
+Import-TailnetEnvFile $ResolvedEnvFile
 & $NodeBin $Entry
 exit $LASTEXITCODE

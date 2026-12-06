@@ -178,6 +178,73 @@ devices:
     const crossSiteJson = (await crossSite.json()) as { error: { code: string } };
     assert.equal(crossSiteJson.error.code, 'CSRF_CROSS_SITE_FORBIDDEN');
 
+    // 2b. Safe top-level GET document navigation to UI is permitted, while API / subresource / POST remain blocked
+    const sendRawHeaders = (
+      method: string,
+      urlPath: string,
+      headers: Record<string, string>,
+    ): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const req = http.request(
+          { hostname: '127.0.0.1', port, path: urlPath, method, headers },
+          (res) => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode ?? 0));
+          },
+        );
+        req.on('error', reject);
+        req.end();
+      });
+
+    assert.notEqual(
+      await sendRawHeaders('GET', '/', {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      }),
+      403,
+    );
+    assert.notEqual(
+      await sendRawHeaders('GET', '/', {
+        'Sec-Fetch-Site': 'same-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      }),
+      403,
+    );
+    assert.equal(
+      await sendRawHeaders('GET', '/api/devices', {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      }),
+      403,
+    );
+    assert.equal(
+      await sendRawHeaders('GET', '/', {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'cors',
+        'Sec-Fetch-Dest': 'empty',
+      }),
+      403,
+    );
+    assert.equal(
+      await sendRawHeaders('GET', '/', {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'iframe',
+      }),
+      403,
+    );
+    assert.equal(
+      await sendRawHeaders('POST', '/', {
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      }),
+      403,
+    );
+
     // 3. Simple-request Content-Type: text/plain rejected with 415
     const textPlain = await fetch(`${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/exec`, {
       method: 'POST',

@@ -24,14 +24,14 @@ Tailnet Console authenticates callers via Tailscale LocalAPI `/localapi/v0/whois
 ### 2. CSRF, CSWSH, and DNS-Rebinding Defenses
 
 - Every HTTP and WebSocket request validates `Host` against the bound address or the hub's own MagicDNS name (`transport: local` in `devices.yaml`). Other `.ts.net` names are rejected. Loopback is accepted only in `local-dev`.
-- Cross-site browser requests (`Sec-Fetch-Site` other than `same-origin`/`none`, or mismatched/null `Origin`) are rejected with `403`.
+- Cross-site browser requests (`Sec-Fetch-Site` other than `same-origin`/`none`, or mismatched/null `Origin`) are rejected with `403`, except safe top-level `GET` document navigations (`Sec-Fetch-Mode: navigate`, `Sec-Fetch-Dest: document`) to the UI (`/api/*`, WebSocket upgrades, subresources, and non-`GET` requests remain strictly blocked).
 - JSON endpoints require `Content-Type: application/json` (`415` otherwise); raw file uploads require `Content-Type: application/octet-stream`.
 - Static assets and JSON responses include `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, and strict `Content-Security-Policy` (`frame-ancestors 'none'`, `connect-src 'self'`).
 
 ### 3. SSH & SFTP Boundaries (`transport: ssh`)
 
 - Remote `ssh` device hostnames are restricted to `.ts.net` MagicDNS hostnames, and `Ssh2Transport` verifies that DNS resolves to a Tailscale IP (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`) before connecting.
-- Set `SSH_HOST_KEY_CHECKING=strict` to verify remote SSH host keys against Tailscale LocalAPI `/localapi/v0/status` (`sshHostKeys`, the JSON name for `SSH_HostKeys`) using SHA-256 timing-safe comparison. The process default is `disabled-tailscale`; the example env file sets `strict`.
+- Set `SSH_HOST_KEY_CHECKING=strict` to verify remote SSH host keys against Tailscale LocalAPI `/localapi/v0/status` (`sshHostKeys`, the JSON name for `SSH_HostKeys`) using SHA-256 timing-safe comparison. Because `sshHostKeys` is only populated for peers running Tailscale SSH, use `disabled-tailscale` when targeting OpenSSH-only peers (such as Windows OpenSSH Server or macOS Remote Login without Tailscale SSH). The process default is `disabled-tailscale`; the example env file sets `strict`.
 - SFTP writes inspect `lstat` before opening write streams and reject dangling or outside-root symlinks (`403 PATH_OUTSIDE_ROOT`).
 - **Windows OpenSSH caveat:** `Ssh2Transport.exec` uses POSIX single-quote escaping (`cd -- '...' && exec '...'`). Only enable `exec` for Windows targets configured with a POSIX default shell (such as WSL or bash); omit `exec` and `sessions` when targeting native Windows `cmd.exe` OpenSSH.
 

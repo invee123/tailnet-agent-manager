@@ -56,7 +56,14 @@ async function refreshInventoryState(): Promise<void> {
 
 const intakeView = new DeviceIntakeView(connectionsModalBody, showError, refreshInventoryState);
 
-function selectDevice(device: DeviceSummary): void {
+function selectDevice(device: DeviceSummary | null): void {
+  if (!device) {
+    activeDeviceBadge.textContent = 'No device selected';
+    activeDeviceBadge.classList.add('muted');
+    terminalView.setDevice(null);
+    filesView.setDevice(null);
+    return;
+  }
   activeDeviceBadge.textContent = device.hostname;
   activeDeviceBadge.classList.remove('muted');
   terminalView.setDevice(device);
@@ -74,9 +81,7 @@ async function removeDevice(device: DeviceSummary): Promise<void> {
   }
 }
 
-const picker = new DevicePicker(deviceListEl, selectDevice, (device) => {
-  void removeDevice(device);
-});
+const picker = new DevicePicker(deviceListEl, selectDevice, removeDevice);
 
 function switchTab(tab: 'terminal' | 'files'): void {
   const isTerm = tab === 'terminal';

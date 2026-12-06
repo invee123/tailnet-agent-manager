@@ -147,6 +147,13 @@ export class FilesView {
     this.device = device;
     this.modalBackdrop.classList.add('hidden');
     if (!device) {
+      this.upBtn.disabled = true;
+      this.goBtn.disabled = true;
+      this.refreshBtn.disabled = true;
+      this.newFileBtn.disabled = true;
+      this.uploadBtn.disabled = true;
+      this.currentPath = '/';
+      this.pathInput.value = '/';
       this.tbody.replaceChildren();
       return;
     }

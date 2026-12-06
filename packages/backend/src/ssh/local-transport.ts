@@ -252,25 +252,26 @@ export class LocalTransport implements SshTransport {
       throw new SecurityError('INVALID_ARGV', 'argv[0] is required', 400);
     }
 
-    let resolvedCwd: string;
+    let fsCwd: string;
     if (options.cwd !== undefined) {
-      resolvedCwd = await this.resolveAllowedRealpath(device, options.cwd);
-      const st = await fs.stat(toFs(resolvedCwd));
+      const resolvedCwd = await this.resolveAllowedRealpath(device, options.cwd);
+      fsCwd = toFs(resolvedCwd);
+      const st = await fs.stat(fsCwd);
       if (!st.isDirectory()) {
         throw new SecurityError('NOT_A_DIRECTORY', `cwd is not a directory: ${resolvedCwd}`, 400);
       }
     } else if (device.allowedRoots[0]) {
       try {
-        resolvedCwd = await this.resolveAllowedRealpath(device, device.allowedRoots[0]);
+        fsCwd = toFs(await this.resolveAllowedRealpath(device, device.allowedRoots[0]));
       } catch {
-        resolvedCwd = os.homedir();
+        fsCwd = os.homedir();
       }
     } else {
-      resolvedCwd = os.homedir();
+      fsCwd = os.homedir();
     }
 
     const result = await runExecFile(exe, args, {
-      cwd: toFs(resolvedCwd),
+      cwd: fsCwd,
       timeoutMs: options.timeoutMs,
       env: buildLocalExecEnv(),
     });

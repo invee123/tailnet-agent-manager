@@ -37,6 +37,8 @@ const WINDOWS_LOCAL_ENV_KEYS = new Set([
   'PROGRAMW6432',
   'PUBLIC',
   'SYSTEMROOT',
+  'TEMP',
+  'TMP',
   'USERDOMAIN',
   'USERNAME',
   'USERPROFILE',
@@ -188,22 +190,31 @@ _, status = os.waitpid(pid, 0)
 sys.exit(exit_from_status(status))
 `;
 
-export function buildLocalExecEnv(baseEnv: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
-  const existing = (baseEnv.PATH ?? '').split(path.delimiter).filter(Boolean);
+export function buildLocalExecEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): NodeJS.ProcessEnv {
+  const delimiter = platform === 'win32' ? path.win32.delimiter : path.posix.delimiter;
+  const rawPath =
+    platform === 'win32'
+      ? (Object.entries(baseEnv).find(([k]) => k.toUpperCase() === 'PATH')?.[1] ?? '')
+      : (baseEnv.PATH ?? '');
+  const existing = rawPath.split(delimiter).filter(Boolean);
   const merged: string[] = [];
   const seen = new Set<string>();
-  for (const dir of [...localExecSearchDirs(process.platform, os.homedir(), baseEnv), ...existing]) {
+  for (const dir of [...localExecSearchDirs(platform, os.homedir(), baseEnv), ...existing]) {
     if (!seen.has(dir)) {
       seen.add(dir);
       merged.push(dir);
     }
   }
   const sanitizedEnv: NodeJS.ProcessEnv = {
-    PATH: merged.join(path.delimiter),
+    PATH: merged.join(delimiter),
   };
   for (const [key, value] of Object.entries(baseEnv)) {
-    if (value === undefined || key === 'PATH') continue;
-    if (isSafeLocalEnvKey(key)) {
+    if (value === undefined) continue;
+    if (platform === 'win32' ? key.toUpperCase() === 'PATH' : key === 'PATH') continue;
+    if (isSafeLocalEnvKey(key, platform)) {
       sanitizedEnv[key] = value;
     }
   }

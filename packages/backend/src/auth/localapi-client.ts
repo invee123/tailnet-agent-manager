@@ -206,7 +206,7 @@ export class TailscaleLocalApiClient {
           path: apiPath,
           method: 'GET',
           headers: {
-            Host: isPipe ? 'local-tailscaled.pipe' : 'local-tailscaled.sock',
+            Host: 'local-tailscaled.sock',
             'Sec-Tailscale': 'localapi',
           },
         },

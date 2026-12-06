@@ -152,13 +152,68 @@ body {
 }
 
 .device-card.has-remove .device-title {
-  padding-right: 72px;
+  padding-right: 32px;
 }
 
 .device-card-remove {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 0 5px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease,
+    padding 160ms ease;
+}
+
+.device-card:hover .device-card-remove {
+  color: var(--text);
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+.device-card-remove:hover:not(:disabled),
+.device-card-remove:focus-visible:not(:disabled) {
+  background: rgba(248, 81, 73, 0.16);
+  border-color: var(--danger);
+  color: #ffa198;
+  padding: 0 8px;
+  z-index: 1;
+}
+
+.device-card-remove-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+.device-card-remove-label {
+  max-width: 0;
+  opacity: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  margin-left: 0;
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    max-width 160ms ease,
+    opacity 140ms ease,
+    margin-left 160ms ease;
+}
+
+.device-card-remove:hover:not(:disabled) .device-card-remove-label,
+.device-card-remove:focus-visible:not(:disabled) .device-card-remove-label {
+  max-width: 48px;
+  opacity: 1;
+  margin-left: 4px;
 }
 
 .device-card:hover {

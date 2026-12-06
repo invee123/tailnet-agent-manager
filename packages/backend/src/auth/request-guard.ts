@@ -107,6 +107,27 @@ function stripDefaultPort(hostHeader: string, protocol: string): string {
   return hostHeader;
 }
 
+function isSafeTopLevelNavigation(
+  req: http.IncomingMessage,
+  opts: { isWebSocket?: boolean; isApi?: boolean },
+): boolean {
+  if (opts.isApi || opts.isWebSocket) {
+    return false;
+  }
+  if ((req.method ?? 'GET').toUpperCase() !== 'GET') {
+    return false;
+  }
+  const fetchMode =
+    typeof req.headers['sec-fetch-mode'] === 'string'
+      ? req.headers['sec-fetch-mode'].trim().toLowerCase()
+      : '';
+  const fetchDest =
+    typeof req.headers['sec-fetch-dest'] === 'string'
+      ? req.headers['sec-fetch-dest'].trim().toLowerCase()
+      : '';
+  return fetchMode === 'navigate' && fetchDest === 'document';
+}
+
 /**
  * Validates Sec-Fetch-Site and Origin headers on HTTP and WebSocket requests
  * to prevent Cross-Site Request Forgery (CSRF) and Cross-Site WebSocket Hijacking (CSWSH).
@@ -114,12 +135,12 @@ function stripDefaultPort(hostHeader: string, protocol: string): string {
 export function validateRequestOrigin(
   req: http.IncomingMessage,
   normalizedHostHeader: string,
-  _opts: { isWebSocket?: boolean; isApi?: boolean } = {},
+  opts: { isWebSocket?: boolean; isApi?: boolean } = {},
 ): void {
   const rawFetchSite = req.headers['sec-fetch-site'];
   if (typeof rawFetchSite === 'string' && rawFetchSite.trim()) {
     const site = rawFetchSite.trim().toLowerCase();
-    if (!ALLOWED_FETCH_SITES.has(site)) {
+    if (!ALLOWED_FETCH_SITES.has(site) && !isSafeTopLevelNavigation(req, opts)) {
       throw new SecurityError(
         'CSRF_CROSS_SITE_FORBIDDEN',
         `Cross-site request blocked (Sec-Fetch-Site: ${site})`,

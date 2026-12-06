@@ -9,6 +9,7 @@ import {
   localPtyUnavailableMessage,
   tmuxMissingMessage,
 } from '../src/platform/local-paths.js';
+import { buildLocalExecEnv } from '../src/ssh/local-pty.js';
 
 describe('cross-platform local hub paths', () => {
   it('keeps POSIX local roots unchanged', () => {
@@ -61,5 +62,29 @@ describe('cross-platform local hub paths', () => {
     assert.match(tmuxMissingMessage('win32'), /native Windows hubs/);
     assert.match(localPtyUnavailableMessage('win32'), /POSIX PTY/);
     assert.match(localPtyUnavailableMessage('linux'), /python3 not found/);
+  });
+
+  it('preserves TEMP, TMP, SystemRoot, USERPROFILE, and Path on Windows while stripping secrets', () => {
+    const sanitized = buildLocalExecEnv(
+      {
+        Path: 'C:\\Tools\\Ollama',
+        SystemRoot: 'C:\\Windows',
+        TEMP: 'C:\\Users\\ada\\AppData\\Local\\Temp',
+        TMP: 'C:\\Users\\ada\\AppData\\Local\\Temp',
+        USERPROFILE: 'C:\\Users\\ada',
+        TAILNET_SECRET: 'should-be-stripped',
+        SSH_PRIVATE_KEY_PATH: 'C:\\Users\\ada\\.ssh\\id_ed25519',
+      },
+      'win32',
+    );
+    assert.equal(sanitized.TEMP, 'C:\\Users\\ada\\AppData\\Local\\Temp');
+    assert.equal(sanitized.TMP, 'C:\\Users\\ada\\AppData\\Local\\Temp');
+    assert.equal(sanitized.SystemRoot, 'C:\\Windows');
+    assert.equal(sanitized.USERPROFILE, 'C:\\Users\\ada');
+    assert.ok(sanitized.PATH?.includes('C:\\Windows\\System32'));
+    assert.ok(sanitized.PATH?.includes('C:\\Tools\\Ollama'));
+    assert.equal('Path' in sanitized, false);
+    assert.equal(sanitized.TAILNET_SECRET, undefined);
+    assert.equal(sanitized.SSH_PRIVATE_KEY_PATH, undefined);
   });
 });

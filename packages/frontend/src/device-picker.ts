@@ -1,16 +1,42 @@
 import type { DeviceSummary } from '@tailnet-console/shared';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createTrashIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', '13');
+  svg.setAttribute('height', '13');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.4');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'device-card-remove-icon');
+
+  const path = document.createElementNS(SVG_NS, 'path');
+  path.setAttribute(
+    'd',
+    'M2.5 4.25h11M6 4.25V2.75a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1v1.5m2 0-.65 8.4a1.25 1.25 0 0 1-1.25 1.15H5.9a1.25 1.25 0 0 1-1.25-1.15L4 4.25m2.5 2.75v4m3-4v4',
+  );
+  svg.appendChild(path);
+  return svg;
+}
+
 export class DevicePicker {
   private selectedHostname: string | null = null;
   private devices: DeviceSummary[] = [];
+  private readonly removingHostnames = new Set<string>();
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly onSelect: (device: DeviceSummary) => void,
-    private readonly onRemove: (device: DeviceSummary) => void,
+    private readonly onSelect: (device: DeviceSummary | null) => void,
+    private readonly onRemove: (device: DeviceSummary) => void | Promise<void>,
   ) {}
 
   setDevices(devices: DeviceSummary[]): void {
+    const hadSelection = this.selectedHostname !== null;
     this.devices = devices;
     if (!this.selectedHostname && devices[0]) {
       this.selectedHostname = devices[0].hostname;
@@ -33,6 +59,9 @@ export class DevicePicker {
     }
     this.selectedHostname = null;
     this.render();
+    if (hadSelection) {
+      this.onSelect(null);
+    }
   }
 
   private render(): void {
@@ -96,10 +125,25 @@ export class DevicePicker {
       if (device.transport === 'ssh') {
         const removeBtn = document.createElement('button');
         removeBtn.type = 'button';
-        removeBtn.className = 'btn small danger device-card-remove';
-        removeBtn.textContent = 'Remove';
-        removeBtn.setAttribute('aria-label', `Remove ${device.displayName}`);
-        removeBtn.addEventListener('click', () => this.onRemove(device));
+        removeBtn.className = 'btn danger device-card-remove';
+        removeBtn.setAttribute('aria-label', `Delete ${device.displayName}`);
+        removeBtn.title = `Delete ${device.displayName}`;
+        const label = document.createElement('span');
+        label.className = 'device-card-remove-label';
+        label.textContent = 'Delete';
+        removeBtn.append(createTrashIcon(), label);
+        removeBtn.disabled = this.removingHostnames.has(device.hostname);
+        removeBtn.addEventListener('click', () => {
+          if (this.removingHostnames.has(device.hostname)) return;
+          this.removingHostnames.add(device.hostname);
+          removeBtn.disabled = true;
+          void Promise.resolve(this.onRemove(device)).finally(() => {
+            this.removingHostnames.delete(device.hostname);
+            if (removeBtn.isConnected) {
+              removeBtn.disabled = false;
+            }
+          });
+        });
         card.appendChild(removeBtn);
       }
 
