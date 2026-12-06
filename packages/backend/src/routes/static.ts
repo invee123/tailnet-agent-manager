@@ -7,6 +7,7 @@ const MIME_TYPES: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.ico': 'image/x-icon',
@@ -48,11 +49,15 @@ export async function serveStaticAsset(
   try {
     const data = await fs.readFile(target);
     const ext = path.extname(target).toLowerCase();
-    res.writeHead(200, {
+    const headers: Record<string, string> = {
       'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
       'Content-Length': String(data.length),
       ...BASE_SECURITY_HEADERS,
-    });
+    };
+    if (pathname === '/' || pathname === '/index.html' || pathname === '/sw.js' || ext === '.html') {
+      headers['Cache-Control'] = 'no-cache';
+    }
+    res.writeHead(200, headers);
     res.end(data);
     return true;
   } catch {

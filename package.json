@@ -15,7 +15,7 @@
     "build": "npm run build -w @tailnet-console/shared && npm run build -w @tailnet-console/backend && npm run build -w @tailnet-console/mcp && npm run build -w @tailnet-console/frontend",
     "typecheck": "npm run build -w @tailnet-console/shared && npm run typecheck -w @tailnet-console/shared && npm run typecheck -w @tailnet-console/backend && npm run typecheck -w @tailnet-console/mcp && npm run typecheck -w @tailnet-console/frontend",
     "lint": "npm run typecheck && node scripts/check-boundaries.mjs",
-    "test": "npm run build -w @tailnet-console/shared && npx tsx --test packages/shared/test/*.test.ts packages/backend/test/*.test.ts packages/mcp/test/*.test.ts",
+    "test": "npm run build -w @tailnet-console/shared && npx tsx --test packages/shared/test/*.test.ts packages/frontend/test/*.test.ts packages/backend/test/*.test.ts packages/mcp/test/*.test.ts",
     "dev:backend": "npm run dev -w @tailnet-console/backend",
     "dev:frontend": "npm run dev -w @tailnet-console/frontend",
     "dev:mcp": "npm run dev -w @tailnet-console/mcp",

@@ -38,20 +38,18 @@ function defaultRootsForOs(osName: string, sshUser: string): string[] {
     return [`/C:/Users/${user}/Projects`];
   }
   if (lower.includes('mac') || lower.includes('darwin')) {
-    return [`/Users/${user}/Projects`];
+    return [`/Users/${user}`];
   }
-  return [`/home/${user}/Projects`];
+  return [`/home/${user}`];
 }
 
 function getBroadRootsWarning(roots: string[]): string | null {
   if (roots.length === 0) {
     return 'At least one Allowed Root path is required before approving.';
   }
-  const hasBroadRoot = roots.some(
-    (root) => root === '/' || /^\/(?:home|Users)\/[^/]+$/.test(root),
-  );
+  const hasBroadRoot = roots.some((root) => root === '/');
   if (hasBroadRoot) {
-    return 'Broad root detected (/ or home directory); consider narrowing to a project folder (e.g. ~/Projects).';
+    return 'Broad root detected (/); consider narrowing to a home or project directory.';
   }
   return null;
 }
@@ -169,7 +167,7 @@ export class DeviceIntakeView {
     this.rootsTextarea = document.createElement('textarea');
     this.rootsTextarea.className = 'input textarea';
     this.rootsTextarea.rows = 3;
-    this.rootsTextarea.placeholder = '/home/alice/Projects\n/srv/projects';
+    this.rootsTextarea.placeholder = '/home/youruser\n/Users/youruser';
 
     const opsRow = document.createElement('div');
     opsRow.className = 'ops-row';
@@ -256,6 +254,7 @@ export class DeviceIntakeView {
 
   startNewDevice(): void {
     this.resetForm();
+    this.hostnameInput.scrollIntoView({ block: 'center' });
     this.hostnameInput.focus();
   }
 

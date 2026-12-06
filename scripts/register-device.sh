@@ -25,7 +25,7 @@ Options:
   --port <sshPort>    SSH port (default: 22)
   --name <label>      Display name shown in the hub UI (default: hostname -s)
   --hostname <fqdn>   Explicit MagicDNS hostname (optional; verified by WhoIs)
-  --root <path>       Suggested allowed root path (repeatable; default: $HOME/Projects)
+  --root <path>       Suggested allowed root path (repeatable; default: $HOME)
   --op <op>           Suggested op: exec | files-read | files-write | sessions (repeatable; default: exec, files-read)
   --tag <tag>         Suggested tag (repeatable)
   --notes <text>      Optional note shown in the hub approval queue
@@ -100,7 +100,7 @@ if ! [[ "$SSH_PORT" =~ ^[0-9]+$ ]] || [ "$SSH_PORT" -lt 1 ] || [ "$SSH_PORT" -gt
 fi
 
 if [ "${#ROOTS[@]}" -eq 0 ] && [ -n "${HOME:-}" ]; then
-  ROOTS+=("$HOME/Projects")
+  ROOTS+=("$HOME")
 fi
 
 if [ "${#OPS[@]}" -eq 0 ]; then

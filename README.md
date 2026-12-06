@@ -22,7 +22,7 @@ A Tailscale-native control plane designed around an always-on **macOS hub** (or 
                                                 v                              v
                                      +---------------------+   +----------------------------+
                                      | Local macOS Host    |   | Remote Tailnet Devices     |
-                                     | ~/Projects, etc.    |   | Linux / Windows / macOS    |
+                                     | ~/, etc.            |   | Linux / Windows / macOS    |
                                      +---------------------+   +----------------------------+
 ```
 
@@ -79,21 +79,21 @@ flowchart LR
 - **macOS Hub (`transport: local`):** Executes argv arrays directly via `child_process.execFile(..., { shell: false })`, validates files with `fs.realpath` + `lstat`/`O_NOFOLLOW`, and attaches to local `tmux` sessions — no SSH server required on the Mac.
 - **Linux (`transport: ssh`):** Works with Tailscale SSH or OpenSSH + SFTP + `tmux` for full `exec`, `files-read`, `files-write`, and `sessions` support.
 - **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for `exec` and SFTP file operations. POSIX `tmux` (`sessions`) requires targeting WSL or a POSIX shell environment; omit `sessions` from `allowedOps` for native Windows OpenSSH targets.
-- **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac and configure `allowedRoots` under `/Users/<user>/...`.
+- **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac and configure `allowedRoots` (defaults to `/Users/<user>`).
 
 ## Adding & Enrolling Remote Devices from the Hub
 
 Once the hub is running, remote devices can be onboarded without manually editing `devices.yaml`:
 
-1. **Hub UI (`Add / Enroll` tab or `+ Add` button):**
+1. **Hub UI (`Connections` modal or `+ Add` button):**
    - **Scan Tailscale Peers (`GET /api/tailscale/peers`):** Queries the hub's Tailscale LocalAPI `/localapi/v0/status` to list online/offline tailnet nodes and pre-fill new `ssh` device entries.
    - **Add / Edit / Remove (`POST /api/devices`, `PUT /api/devices/:device`, `DELETE /api/devices/:device`):** Validates MagicDNS hostnames, SSH usernames, `allowedOps`, and `allowedRoots`, then atomically persists updates to `DEVICES_CONFIG_PATH`. `transport: local` hub entries are immutable via the API and remain file-managed in `devices.yaml`.
 2. **Remote Self-Registration + Pending Approval Queue (`POST /api/registrations`):**
-   - On any remote tailnet node, run [scripts/register-device.sh](scripts/register-device.sh) (or copy the Bash/PowerShell one-liner from the hub's **Add / Enroll** tab):
+   - On any remote tailnet node, run [scripts/register-device.sh](scripts/register-device.sh) (or copy the Bash/PowerShell one-liner from the hub's **Connections** modal):
      ```bash
-     ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME/Projects" --install-hub-key
+     ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME" --install-hub-key
      ```
-   - Defaults follow least privilege (`$HOME/Projects` and `exec`, `files-read`; pass `--op files-write` / `--op sessions` when needed). Pass `--install-hub-key` to fetch the hub's public key from `GET /api/enrollment/ssh-pubkey` (when `SSH_PRIVATE_KEY_PATH` is set) and append it idempotently to `~/.ssh/authorized_keys`.
+   - Defaults to `$HOME` (`~/`) and `exec`, `files-read` (pass `--op files-write` / `--op sessions` when needed). Pass `--install-hub-key` to fetch the hub's public key from `GET /api/enrollment/ssh-pubkey` (when `SSH_PRIVATE_KEY_PATH` is set) and append it idempotently to `~/.ssh/authorized_keys`.
    - In `tailscale-whois` mode, the hub binds the submission's MagicDNS hostname strictly to the caller's WhoIs `Node.Name` (`403` on mismatch), stores it in `PENDING_DEVICES_PATH` (`pending-devices.json`), and prevents a remote device from approving or probing its own registration (`403` on self-approval).
    - Review `allowedOps` and `allowedRoots` (non-empty required for remote devices) on the hub UI (**Pending Remote Approvals**), click **Test SSH** (`POST /api/registrations/:hostname/test`) to verify SSH/SFTP/`tmux` connectivity before approving, and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
 

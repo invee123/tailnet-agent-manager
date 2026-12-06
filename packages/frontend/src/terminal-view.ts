@@ -8,11 +8,17 @@ import {
   type TmuxSessionInfo,
 } from '@tailnet-console/shared';
 import { killSession, listSessions, sessionWsUrl } from './api.js';
+import {
+  buildTmuxMenuModel,
+  LastSessionStore,
+  RECONNECT_LAST_OPTION_VALUE,
+} from './last-session-store.js';
 
 export class TerminalView {
   private device: DeviceSummary | null = null;
   private socket: WebSocket | null = null;
   private activeSession: string | null = null;
+  private sessions: TmuxSessionInfo[] = [];
   private readonly terminal: Terminal;
   private readonly fitAddon: FitAddon;
   private readonly resizeObserver: ResizeObserver;
@@ -20,6 +26,7 @@ export class TerminalView {
   private readonly sessionSelect: HTMLSelectElement;
   private readonly sessionInput: HTMLInputElement;
   private readonly attachBtn: HTMLButtonElement;
+  private readonly reconnectLastBtn: HTMLButtonElement;
   private readonly detachBtn: HTMLButtonElement;
   private readonly killBtn: HTMLButtonElement;
   private readonly refreshBtn: HTMLButtonElement;
@@ -29,6 +36,7 @@ export class TerminalView {
   constructor(
     container: HTMLElement,
     private readonly onError: (message: string) => void,
+    private readonly lastSessionStore: LastSessionStore = new LastSessionStore(),
   ) {
     const toolbar = document.createElement('div');
     toolbar.className = 'toolbar';
@@ -36,6 +44,11 @@ export class TerminalView {
     this.sessionSelect = document.createElement('select');
     this.sessionSelect.className = 'select';
     this.sessionSelect.addEventListener('change', () => {
+      if (this.sessionSelect.value === RECONNECT_LAST_OPTION_VALUE) {
+        this.sessionSelect.value = '';
+        this.reconnectLastSession();
+        return;
+      }
       if (this.sessionSelect.value) {
         this.sessionInput.value = this.sessionSelect.value;
       }
@@ -50,6 +63,12 @@ export class TerminalView {
     this.attachBtn.type = 'button';
     this.attachBtn.className = 'btn primary';
     this.attachBtn.textContent = 'Attach / Resume';
+
+    this.reconnectLastBtn = document.createElement('button');
+    this.reconnectLastBtn.type = 'button';
+    this.reconnectLastBtn.className = 'btn';
+    this.reconnectLastBtn.textContent = 'Reconnect Last';
+    this.reconnectLastBtn.disabled = true;
 
     this.detachBtn = document.createElement('button');
     this.detachBtn.type = 'button';
@@ -75,6 +94,7 @@ export class TerminalView {
       this.sessionSelect,
       this.sessionInput,
       this.attachBtn,
+      this.reconnectLastBtn,
       this.detachBtn,
       this.killBtn,
       this.refreshBtn,
@@ -103,6 +123,7 @@ export class TerminalView {
     this.resizeObserver.observe(this.termContainer);
 
     this.attachBtn.addEventListener('click', () => this.attach());
+    this.reconnectLastBtn.addEventListener('click', () => this.reconnectLastSession());
     this.detachBtn.addEventListener('click', () => this.detach());
     this.refreshBtn.addEventListener('click', () => void this.refreshSessions());
     this.killBtn.addEventListener('click', () => void this.killCurrentSession());
@@ -111,11 +132,16 @@ export class TerminalView {
   setDevice(device: DeviceSummary | null): void {
     this.detach();
     this.device = device;
+    this.sessions = [];
     this.terminal.reset();
     const canSessions = Boolean(device && device.allowedOps.includes('sessions'));
     this.attachBtn.disabled = !canSessions;
     this.killBtn.disabled = !canSessions;
     this.refreshBtn.disabled = !canSessions;
+
+    const lastSession = device ? this.lastSessionStore.get(device.hostname) : null;
+    this.sessionInput.value = lastSession ?? 'main';
+    this.renderSessions([]);
 
     if (!device) {
       this.statusBadge.textContent = 'No device';
@@ -144,58 +170,117 @@ export class TerminalView {
     }
   }
 
+  private syncReconnectControls(): void {
+    const canSessions = Boolean(this.device && this.device.allowedOps.includes('sessions'));
+    const lastSession = this.device ? this.lastSessionStore.get(this.device.hostname) : null;
+    this.reconnectLastBtn.textContent = lastSession ? `Reconnect: ${lastSession}` : 'Reconnect Last';
+    this.reconnectLastBtn.title = lastSession
+      ? `Reconnect to last accessed tmux session (${lastSession})`
+      : 'No previously accessed tmux session for this device';
+    this.reconnectLastBtn.disabled =
+      !canSessions || !lastSession || this.activeSession === lastSession;
+  }
+
   private async refreshSessions(): Promise<void> {
     if (!this.device || !this.device.allowedOps.includes('sessions')) return;
+    const targetHostname = this.device.hostname;
     try {
-      const sessions = await listSessions(this.device.hostname);
+      const sessions = await listSessions(targetHostname);
+      if (this.device?.hostname !== targetHostname) return;
       this.renderSessions(sessions);
     } catch (err) {
+      if (this.device?.hostname !== targetHostname) return;
       this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
     }
   }
 
   private renderSessions(sessions: TmuxSessionInfo[]): void {
+    this.sessions = sessions;
+    const lastSession = this.device ? this.lastSessionStore.get(this.device.hostname) : null;
+    const model = buildTmuxMenuModel(this.sessions, lastSession);
+
     this.sessionSelect.replaceChildren();
     const placeholder = document.createElement('option');
     placeholder.value = '';
-    placeholder.textContent = sessions.length > 0 ? 'Select tmux session...' : 'No active tmux sessions';
+    placeholder.textContent = model.placeholder;
     this.sessionSelect.appendChild(placeholder);
 
-    for (const s of sessions) {
+    if (model.reconnectOption) {
+      const reconnectGroup = document.createElement('optgroup');
+      reconnectGroup.label = 'Last Accessed';
       const opt = document.createElement('option');
-      opt.value = s.name;
-      opt.textContent = `${s.name} (${s.windows}w${s.attached ? ', attached' : ''})`;
-      this.sessionSelect.appendChild(opt);
+      opt.value = model.reconnectOption.value;
+      opt.dataset.action = 'reconnect-last';
+      opt.textContent = model.reconnectOption.label;
+      reconnectGroup.appendChild(opt);
+      this.sessionSelect.appendChild(reconnectGroup);
     }
+
+    if (model.activeOptions.length > 0) {
+      const targetParent: HTMLSelectElement | HTMLOptGroupElement = model.reconnectOption
+        ? (() => {
+            const activeGroup = document.createElement('optgroup');
+            activeGroup.label = 'Active Sessions';
+            this.sessionSelect.appendChild(activeGroup);
+            return activeGroup;
+          })()
+        : this.sessionSelect;
+
+      for (const item of model.activeOptions) {
+        const opt = document.createElement('option');
+        opt.value = item.value;
+        opt.textContent = item.label;
+        targetParent.appendChild(opt);
+      }
+    }
+
+    this.syncReconnectControls();
   }
 
-  private attach(): void {
+  private reconnectLastSession(): void {
+    if (!this.device || !this.device.allowedOps.includes('sessions')) return;
+    const lastSession = this.lastSessionStore.get(this.device.hostname);
+    if (!lastSession) {
+      this.onError(`No previously accessed tmux session recorded for ${this.device.hostname}`);
+      return;
+    }
+    this.sessionInput.value = lastSession;
+    this.attach(lastSession);
+  }
+
+  private attach(explicitSession?: string): void {
     if (!this.device) return;
-    const session = this.sessionInput.value.trim();
+    const session = (explicitSession ?? this.sessionInput.value).trim();
     if (!session) {
       this.onError('Enter a tmux session name before attaching');
       return;
     }
 
+    const deviceHostname = this.device.hostname;
     this.detach();
     this.fitAddon.fit();
     const cols = Math.max(20, this.terminal.cols || 100);
     const rows = Math.max(5, this.terminal.rows || 30);
-    const url = sessionWsUrl(this.device.hostname, session, cols, rows);
+    const url = sessionWsUrl(deviceHostname, session, cols, rows);
 
     this.activeSession = session;
     this.statusBadge.textContent = `Connecting: ${session}`;
     this.detachBtn.disabled = false;
+    this.syncReconnectControls();
 
     const ws = new WebSocket(url);
     this.socket = ws;
 
     ws.addEventListener('message', (event) => {
-      if (typeof event.data !== 'string') return;
+      if (this.socket !== ws || typeof event.data !== 'string') return;
       const msg = parseTerminalServerMessage(event.data);
       if (!msg) return;
       if (msg.type === 'ready') {
+        this.lastSessionStore.set(deviceHostname, msg.session);
+        this.activeSession = msg.session;
+        this.sessionInput.value = msg.session;
         this.statusBadge.textContent = `Attached: ${msg.session}`;
+        this.syncReconnectControls();
         this.terminal.focus();
         void this.refreshSessions();
       } else if (msg.type === 'output') {
@@ -216,6 +301,7 @@ export class TerminalView {
         this.activeSession = null;
         this.detachBtn.disabled = true;
         this.statusBadge.textContent = 'Disconnected';
+        this.syncReconnectControls();
       }
     });
 
@@ -235,17 +321,25 @@ export class TerminalView {
     if (this.device) {
       this.statusBadge.textContent = 'Disconnected';
     }
+    this.syncReconnectControls();
   }
 
   private async killCurrentSession(): Promise<void> {
     if (!this.device) return;
+    const targetHostname = this.device.hostname;
     const target = this.activeSession || this.sessionInput.value.trim();
     if (!target) return;
     try {
       this.detach();
-      await killSession(this.device.hostname, target);
-      this.terminal.writeln(`\r\n[killed tmux session "${target}"]`);
-      await this.refreshSessions();
+      await killSession(targetHostname, target);
+      this.lastSessionStore.clear(targetHostname, target);
+      if (this.device?.hostname === targetHostname) {
+        if (this.sessionInput.value.trim() === target) {
+          this.sessionInput.value = this.lastSessionStore.get(targetHostname) ?? 'main';
+        }
+        this.terminal.writeln(`\r\n[killed tmux session "${target}"]`);
+        await this.refreshSessions();
+      }
     } catch (err) {
       this.onError(err instanceof Error ? err.message : 'Failed to kill tmux session');
     }

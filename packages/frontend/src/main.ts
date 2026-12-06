@@ -4,6 +4,7 @@ import { getWhoAmI, listDevices, listPendingRegistrations } from './api.js';
 import { DeviceIntakeView } from './device-intake-view.js';
 import { DevicePicker } from './device-picker.js';
 import { FilesView } from './files-view.js';
+import { initPwa } from './pwa.js';
 import { TerminalView } from './terminal-view.js';
 
 function byId<T extends HTMLElement>(id: string): T {
@@ -20,11 +21,14 @@ const addDeviceBtn = byId<HTMLButtonElement>('add-device-btn');
 const deviceListEl = byId<HTMLDivElement>('device-list');
 const tabTerminal = byId<HTMLButtonElement>('tab-terminal');
 const tabFiles = byId<HTMLButtonElement>('tab-files');
-const tabEnroll = byId<HTMLButtonElement>('tab-enroll');
+const installAppBtn = byId<HTMLButtonElement>('install-app-btn');
+const connectionsMenuBtn = byId<HTMLButtonElement>('connections-menu-btn');
 const pendingCountPill = byId<HTMLSpanElement>('pending-count-pill');
 const panelTerminal = byId<HTMLElement>('panel-terminal');
 const panelFiles = byId<HTMLElement>('panel-files');
-const panelEnroll = byId<HTMLElement>('panel-enroll');
+const connectionsModalBackdrop = byId<HTMLDivElement>('connections-modal-backdrop');
+const connectionsModalCloseBtn = byId<HTMLButtonElement>('connections-modal-close-btn');
+const connectionsModalBody = byId<HTMLDivElement>('connections-modal-body');
 
 function showError(message: string): void {
   errorBanner.textContent = message;
@@ -50,7 +54,7 @@ async function refreshInventoryState(): Promise<void> {
   pendingCountPill.classList.toggle('hidden', registrations.length === 0);
 }
 
-const intakeView = new DeviceIntakeView(panelEnroll, showError, refreshInventoryState);
+const intakeView = new DeviceIntakeView(connectionsModalBody, showError, refreshInventoryState);
 
 function selectDevice(device: DeviceSummary): void {
   activeDeviceBadge.textContent = device.hostname;
@@ -61,27 +65,54 @@ function selectDevice(device: DeviceSummary): void {
 
 const picker = new DevicePicker(deviceListEl, selectDevice);
 
-function switchTab(tab: 'terminal' | 'files' | 'enroll'): void {
+function switchTab(tab: 'terminal' | 'files'): void {
   const isTerm = tab === 'terminal';
   const isFiles = tab === 'files';
-  const isEnroll = tab === 'enroll';
   tabTerminal.classList.toggle('active', isTerm);
   tabFiles.classList.toggle('active', isFiles);
-  tabEnroll.classList.toggle('active', isEnroll);
   panelTerminal.classList.toggle('hidden', !isTerm);
   panelFiles.classList.toggle('hidden', !isFiles);
-  panelEnroll.classList.toggle('hidden', !isEnroll);
   if (isTerm) {
+    terminalView.fit();
+  }
+}
+
+function openConnectionsModal(options?: { startNew?: boolean }): void {
+  connectionsModalBackdrop.classList.remove('hidden');
+  connectionsMenuBtn.classList.add('active');
+  connectionsMenuBtn.setAttribute('aria-expanded', 'true');
+  if (options?.startNew) {
+    intakeView.startNewDevice();
+  } else {
+    connectionsModalBody.scrollTop = 0;
+    connectionsModalCloseBtn.focus();
+  }
+}
+
+function closeConnectionsModal(): void {
+  if (connectionsModalBackdrop.classList.contains('hidden')) return;
+  connectionsModalBackdrop.classList.add('hidden');
+  connectionsMenuBtn.classList.remove('active');
+  connectionsMenuBtn.setAttribute('aria-expanded', 'false');
+  if (!panelTerminal.classList.contains('hidden')) {
     terminalView.fit();
   }
 }
 
 tabTerminal.addEventListener('click', () => switchTab('terminal'));
 tabFiles.addEventListener('click', () => switchTab('files'));
-tabEnroll.addEventListener('click', () => switchTab('enroll'));
-addDeviceBtn.addEventListener('click', () => {
-  switchTab('enroll');
-  intakeView.startNewDevice();
+connectionsMenuBtn.addEventListener('click', () => openConnectionsModal());
+addDeviceBtn.addEventListener('click', () => openConnectionsModal({ startNew: true }));
+connectionsModalCloseBtn.addEventListener('click', () => closeConnectionsModal());
+connectionsModalBackdrop.addEventListener('click', (event) => {
+  if (event.target === connectionsModalBackdrop) {
+    closeConnectionsModal();
+  }
+});
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !connectionsModalBackdrop.classList.contains('hidden')) {
+    closeConnectionsModal();
+  }
 });
 
 async function loadInitialState(): Promise<void> {
@@ -101,4 +132,5 @@ refreshDevicesBtn.addEventListener('click', () => {
   );
 });
 
+initPwa(installAppBtn);
 void loadInitialState();

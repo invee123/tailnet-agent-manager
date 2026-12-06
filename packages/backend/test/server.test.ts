@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { parseDevicesInventoryYaml } from '../src/config/devices.js';
+import { loadDevicesInventory, parseDevicesInventoryYaml } from '../src/config/devices.js';
 import { loadBackendEnv } from '../src/config/env.js';
+import { serveStaticAsset } from '../src/routes/static.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
@@ -175,14 +177,14 @@ describe('backend server integration (mock ssh + local-dev auth)', () => {
     assert.ok(lines.some((e) => e.outcome === 'allow' && e.action === 'session-attach'));
   });
 
-  it('validates device transport options and local tilde expansion in devices.yaml', () => {
+  it('validates device transport options and local tilde expansion in devices.yaml', async () => {
     const parsed = parseDevicesInventoryYaml(`
 devices:
   mac-host.tailnet-example.ts.net:
     displayName: "Local Mac"
     transport: local
     allowedOps: [exec, files-read, sessions]
-    allowedRoots: ["~/Agent Files", "/Users/alice/Projects"]
+    allowedRoots: ["~/", "~", "~/Agent Files", "/Users/alice/Projects"]
   linux-box.tailnet-example.ts.net:
     displayName: "Linux Box"
     sshUser: alice
@@ -192,12 +194,25 @@ devices:
     const mac = parsed.devices.get('mac-host.tailnet-example.ts.net')!;
     assert.equal(mac.transport, 'local');
     assert.equal(mac.sshUser, undefined);
-    assert.equal(mac.allowedRoots[0], path.posix.join(os.homedir(), 'Agent Files'));
+    assert.deepEqual(mac.allowedRoots, [
+      os.homedir(),
+      os.homedir(),
+      path.posix.join(os.homedir(), 'Agent Files'),
+      '/Users/alice/Projects',
+    ]);
 
     const linux = parsed.devices.get('linux-box.tailnet-example.ts.net')!;
     assert.equal(linux.transport, 'ssh');
     assert.equal(linux.sshUser, 'alice');
     assert.equal(linux.sshPort, 22);
+
+    const exampleInventory = await loadDevicesInventory(
+      path.join(REPO_ROOT, 'config', 'devices.yaml.example'),
+    );
+    const exampleMac = exampleInventory.devices.get('my-macbook.tailnet-name.ts.net')!;
+    assert.deepEqual(exampleMac.allowedRoots, [os.homedir()]);
+    const exampleLinux = exampleInventory.devices.get('linux-workstation.tailnet-name.ts.net')!;
+    assert.deepEqual(exampleLinux.allowedRoots, ['/home/youruser']);
 
     assert.throws(
       () =>
@@ -219,5 +234,50 @@ devices:
 `),
       /invalid transport/,
     );
+  });
+
+  it('serves webmanifest MIME type and no-cache headers for index.html and sw.js', async () => {
+    const staticDir = path.join(TMP_DIR, 'static-pwa');
+    await fs.mkdir(staticDir, { recursive: true });
+    await fs.writeFile(path.join(staticDir, 'index.html'), '<!doctype html>', 'utf8');
+    await fs.writeFile(path.join(staticDir, 'manifest.webmanifest'), '{"name":"Tailnet"}', 'utf8');
+    await fs.writeFile(path.join(staticDir, 'sw.js'), '// sw', 'utf8');
+
+    const invokeStatic = async (pathname: string) => {
+      let status = 0;
+      let headers: Record<string, string> = {};
+      let body = Buffer.alloc(0);
+      const fakeRes = {
+        writeHead(code: number, hdrs: Record<string, string>) {
+          status = code;
+          headers = hdrs;
+          return fakeRes;
+        },
+        end(data: Buffer) {
+          body = data;
+          return fakeRes;
+        },
+      } as unknown as http.ServerResponse;
+
+      const handled = await serveStaticAsset(staticDir, pathname, fakeRes);
+      return { handled, status, headers, body: body.toString('utf8') };
+    };
+
+    const manifestRes = await invokeStatic('/manifest.webmanifest');
+    assert.equal(manifestRes.handled, true);
+    assert.equal(manifestRes.status, 200);
+    assert.equal(manifestRes.headers['Content-Type'], 'application/manifest+json; charset=utf-8');
+    assert.equal(manifestRes.headers['Cache-Control'], undefined);
+
+    const swRes = await invokeStatic('/sw.js');
+    assert.equal(swRes.handled, true);
+    assert.equal(swRes.status, 200);
+    assert.equal(swRes.headers['Content-Type'], 'application/javascript; charset=utf-8');
+    assert.equal(swRes.headers['Cache-Control'], 'no-cache');
+
+    const indexRes = await invokeStatic('/');
+    assert.equal(indexRes.handled, true);
+    assert.equal(indexRes.status, 200);
+    assert.equal(indexRes.headers['Cache-Control'], 'no-cache');
   });
 });

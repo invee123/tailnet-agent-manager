@@ -2,7 +2,20 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0d1117" />
+    <meta
+      name="description"
+      content="Tailscale-native web terminal (tmux) and SFTP file console for tailnet devices."
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Tailnet Console" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
     <title>Tailnet Console</title>
   </head>
   <body>
@@ -13,7 +26,38 @@
           <strong>Tailnet Console</strong>
           <span id="active-device-badge" class="badge muted">No device selected</span>
         </div>
-        <div id="whoami-badge" class="badge">Authenticating...</div>
+        <div class="topbar-actions">
+          <button
+            id="install-app-btn"
+            class="btn small hidden"
+            type="button"
+            title="Install Tailnet Console as an app"
+          >
+            Install App
+          </button>
+          <button
+            id="connections-menu-btn"
+            class="btn small"
+            type="button"
+            aria-haspopup="dialog"
+            aria-controls="connections-modal"
+            aria-expanded="false"
+            title="Add, enroll, or configure tailnet devices"
+          >
+            Connections <span id="pending-count-pill" class="pill hidden">0</span>
+          </button>
+          <a
+            id="tailscale-console-link"
+            class="btn small topbar-link"
+            href="https://login.tailscale.com/admin/machines"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Open Tailscale Admin Console in a new tab"
+          >
+            Tailscale Console ↗
+          </a>
+          <div id="whoami-badge" class="badge">Authenticating...</div>
+        </div>
       </header>
 
       <div id="error-banner" class="error-banner hidden" role="alert"></div>
@@ -34,13 +78,41 @@
           <nav class="tabs" aria-label="Workspace views">
             <button id="tab-terminal" class="tab active" type="button">Terminal (tmux)</button>
             <button id="tab-files" class="tab" type="button">Files (SFTP)</button>
-            <button id="tab-enroll" class="tab" type="button">Add / Enroll <span id="pending-count-pill" class="pill hidden">0</span></button>
           </nav>
 
           <section id="panel-terminal" class="panel"></section>
           <section id="panel-files" class="panel hidden"></section>
-          <section id="panel-enroll" class="panel hidden"></section>
         </main>
+      </div>
+
+      <div id="connections-modal-backdrop" class="modal-backdrop connections-modal-backdrop hidden" role="presentation">
+        <div
+          id="connections-modal"
+          class="modal modal-wide"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="connections-modal-title"
+        >
+          <div class="modal-header">
+            <div class="modal-title-group">
+              <h2 id="connections-modal-title">Device Connections &amp; Enrollment</h2>
+              <span class="muted-text">Approve pending nodes, copy enrollment commands, or manage remote SSH devices.</span>
+            </div>
+            <div class="toolbar">
+              <a
+                class="btn small topbar-link"
+                href="https://login.tailscale.com/admin/machines"
+                target="_blank"
+                rel="noopener noreferrer"
+                title="Open Tailscale Admin Console in a new tab"
+              >
+                Tailscale Console ↗
+              </a>
+              <button id="connections-modal-close-btn" class="btn small" type="button">Close</button>
+            </div>
+          </div>
+          <div id="connections-modal-body" class="modal-body enroll-panel"></div>
+        </div>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

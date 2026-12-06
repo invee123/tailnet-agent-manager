@@ -104,20 +104,20 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
 
   const bashCmd =
     `curl -sS -w '\\nHTTP %{http_code}\\n' -X POST ${baseUrl}/api/registrations -H 'Content-Type: application/json' ` +
-    `-d "{\\"displayName\\":\\"$(hostname -s)\\",\\"os\\":\\"$(uname -s)\\",\\"sshUser\\":\\"$(whoami)\\",\\"sshPort\\":22,\\"suggestedRoots\\":[\\"$HOME/Projects\\"],\\"suggestedOps\\":[\\"exec\\",\\"files-read\\"]}"`;
+    `-d "{\\"displayName\\":\\"$(hostname -s)\\",\\"os\\":\\"$(uname -s)\\",\\"sshUser\\":\\"$(whoami)\\",\\"sshPort\\":22,\\"suggestedRoots\\":[\\"$HOME\\"],\\"suggestedOps\\":[\\"exec\\",\\"files-read\\"]}"`;
 
   const psCmd =
     `$body = @{ displayName = $env:COMPUTERNAME; os = "windows"; sshUser = $env:USERNAME; sshPort = 22; suggestedRoots = @("/C:/Users/$env:USERNAME/Projects"); suggestedOps = @("exec","files-read") } | ConvertTo-Json; ` +
     `Invoke-RestMethod -Method Post -Uri "${baseUrl}/api/registrations" -ContentType "application/json" -Body $body`;
 
   const helperCmd =
-    `./scripts/register-device.sh --hub ${baseUrl} --user $(whoami) --root "$HOME/Projects" --install-hub-key`;
+    `./scripts/register-device.sh --hub ${baseUrl} --user $(whoami) --root "$HOME" --install-hub-key`;
 
   wrap.append(
     makeSnippetRow(
       'Linux / macOS one-liner',
       bashCmd,
-      'Defaults to ~/Projects and read/exec ops; add files-write or sessions if needed.',
+      'Defaults to ~/ ($HOME) and read/exec ops; add files-write or sessions if needed.',
     ),
     makeSnippetRow(
       'Repo helper script (add --install-hub-key when SSH_PRIVATE_KEY_PATH is configured)',
