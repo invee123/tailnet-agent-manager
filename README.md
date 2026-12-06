@@ -172,7 +172,7 @@ If running the hub on a MacBook, macOS may still sleep when idle or when the lid
 
 ## MCP Server Usage
 
-`@tailnet-console/mcp` exposes 7 tools over stdio and communicates exclusively with the backend's HTTP/WS API via `TAILNET_CONSOLE_URL`. It can run locally on the hub or on any authorized tailnet node (authenticated by that node's Tailscale WhoIs identity).
+`@tailnet-console/mcp` exposes 7 tools over stdio and communicates exclusively with the backend's HTTP/WS API via `TAILNET_CONSOLE_URL`. It can run locally on the hub or on any authorized tailnet node (authenticated by that node's Tailscale WhoIs identity). See [MCP_SETUP.md](MCP_SETUP.md) for the complete copy-pasteable setup guide covering both **hub-only** and **remote client-node** MCP deployments.
 
 | Tool | Required `allowedOps` | Purpose & Notes |
 | --- | --- | --- |
