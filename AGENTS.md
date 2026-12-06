@@ -1,13 +1,69 @@
-# AGENTS.md — Coding Agent Conventions
+# AGENTS.md — Coding & Operator Agent Conventions
 
 ## Workspace Layout
 
 - `packages/shared`: Pure TypeScript contracts, WebSocket frame schemas, and security primitives. **Zero `node:*` imports** (bundled by Vite in the browser).
 - `packages/backend`: HTTP/WebSocket daemon (`http`, `ws`, `ssh2`, `yaml`), Tailscale LocalAPI WhoIs auth (`macos-tcp` + `unix`), `LocalTransport` + `Ssh2Transport` (`RoutingTransport`), JSONL audit log, and static asset serving.
-- `packages/frontend`: Browser UI (`@xterm/xterm`, `@xterm/addon-fit`, Vite). No direct SSH or local-exec logic.
+- `packages/frontend`: Browser/PWA UI (`@xterm/xterm`, `@xterm/addon-fit`, `manifest.webmanifest`, `sw.js`, Connections intake modal, per-device last-`tmux`-session reconnect store, Vite). No direct SSH or local-exec logic.
 - `packages/mcp`: Stdio MCP server (`@modelcontextprotocol/sdk`, `zod`, `ws`) calling **only** the backend HTTP/WebSocket API.
+- `scripts/register-device.sh`: Remote node self-registration helper (with optional `--install-hub-key`).
 - `deploy/launchd`: Primary macOS LaunchAgent (`dev.tailnet-console.agent.plist`, `install.sh`, `uninstall.sh`, `start-tailnet-console.sh`).
+- `deploy/tailnet-console.env.example`, `deploy/systemd/tailnet-console.service`, `Dockerfile`, `docker-compose.yml`: Env template and optional Linux/Docker hub deployment files.
 - `config/devices.yaml.example`: Tracked sample inventory. Never commit real `config/devices.yaml`.
+
+## Hub, Node, and Client Architecture
+
+- **Hub (Control Plane Host):** Always-on machine (macOS primary via `launchd`; Linux optional via `systemd`/Docker) running `@tailnet-console/backend` (serves REST/WS API + built frontend). Binds strictly to its Tailscale IP (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`, default port `8420`; `127.0.0.1` only in `local-dev`). Manages itself via `transport: local` (no SSH server required; `~/` expands in `allowedRoots`; immutable via HTTP API — edit in `devices.yaml`). Persists inventory (`DEVICES_CONFIG_PATH`), pending intake queue (`PENDING_DEVICES_PATH`, defaults beside `devices.yaml` as `pending-devices.json`), and append-only audit log (`AUDIT_LOG_PATH`).
+- **Managed Nodes (Remote Tailnet Devices):** Keyed strictly by MagicDNS hostname (`<node>.<tailnet>.ts.net`), accessed over `transport: ssh` (`Ssh2Transport` + SFTP).
+  - SSH auth order in `Ssh2Transport`: `'none'` (Tailscale SSH) -> `SSH_AUTH_SOCK` (`ssh-agent`) -> `SSH_PRIVATE_KEY_PATH` (optional fallback key; public key served read-only at `GET /api/enrollment/ssh-pubkey`).
+  - **Hub (`transport: local`):** `execFile(..., { shell: false })`, `fs.realpath` + `lstat`/`O_NOFOLLOW`, `/usr/bin/python3` PTY + local `tmux` (`brew install tmux`).
+  - **Linux (`transport: ssh`):** Tailscale SSH or OpenSSH + SFTP + `tmux` (full `exec`, `files-read`, `files-write`, `sessions`).
+  - **Remote macOS (`transport: ssh`):** Remote Login or Tailscale SSH; enable "Allow full disk access for remote users" for `Documents`/`Desktop`/`Downloads`; `brew install tmux` (`Ssh2Transport` prepends `/opt/homebrew/bin:/usr/local/bin` to `PATH` for remote `tmux`).
+  - **Windows (`transport: ssh`):** OpenSSH Server or WSL SSH; SFTP roots use `/C:/Users/...`; omit `sessions` on native Windows OpenSSH (POSIX `tmux` requires WSL/POSIX shell).
+- **Clients:** Browser/PWA UI (direct `http://<hub-tailnet-ip>:8420` over Tailscale WireGuard) and `@tailnet-console/mcp` stdio server (runs on the hub or any authorized tailnet node pointing `TAILNET_CONSOLE_URL` at the hub).
+
+## Hosting & Connecting Playbooks
+
+- **Local Offline Dev:** `npm run dev` (`TAILNET_CONSOLE_AUTH_MODE=local-dev`, `TAILNET_CONSOLE_SSH_MODE=mock`, backend `http://127.0.0.1:8420`, Vite `http://127.0.0.1:5173`). Never use `local-dev` or `mock` in production.
+- **Hosting on macOS (Primary):** Copy `config/devices.yaml.example` -> `~/.config/tailnet-console/devices.yaml` and `deploy/tailnet-console.env.example` -> `~/.config/tailnet-console/env` (`chmod 0640`), run `npm run build`, preview `./deploy/launchd/install.sh --dry-run`, install via `make launchd-install`. Leave `TAILNET_CONSOLE_HOST` blank for LocalAPI/`utun` auto-discovery with exponential early-boot bind retry; `TAILNET_CONSOLE_CAFFEINATE=1` wraps Node in `caffeinate -i -s`.
+- **Hosting on Linux (Optional):** Use `deploy/systemd/tailnet-console.service` or `docker-compose.yml` with `TAILSCALE_LOCALAPI=unix`, `TAILSCALE_SOCKET=/var/run/tailscale/tailscaled.sock`, and `network_mode: host` (or Tailscale sidecar). Both default to read-only inventory (`ReadOnlyPaths=/etc/tailnet-console` / `devices.yaml:ro`); make `DEVICES_CONFIG_PATH` and `PENDING_DEVICES_PATH` writable if enabling runtime UI/API enrollment.
+- **Connecting / Enrolling a Remote Node:**
+  - **Hub-initiated:** Discover peers via `GET /api/tailscale/peers`, then add via `POST /api/devices` (remote `ssh` devices require non-empty `allowedRoots`).
+  - **Node self-registration:** Run `./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <sshUser> --root "$HOME" [--install-hub-key]` or `POST /api/registrations`. In `tailscale-whois` mode, WhoIs binds the hostname to the caller's `Node.Name` (`403` on mismatch).
+  - **Hub-side review & approval:** Run from the hub or another authorized admin node (**self-probe and self-approval fail with `403 SELF_APPROVAL_FORBIDDEN`**). Verify SSH/SFTP/`tmux` with `POST /api/registrations/:hostname/test`, then `POST /api/registrations/:hostname/approve` (`allowedOps` defaults to `['files-read']` unless explicitly expanded) or `DELETE /api/registrations/:hostname`.
+
+## Agentic Usage Definitions & MCP Contract
+
+### Core Definitions
+
+- **Hub:** The host running `@tailnet-console/backend` (`transport: local` for itself, `RoutingTransport` for `ssh` peers).
+- **Managed Device / Node (`DeviceSummary`):** Inventory entry keyed by MagicDNS `hostname`, defining `transport` (`local` | `ssh`), `sshUser`/`sshPort`, `tags`, `allowedOps`, and `allowedRoots`.
+- **Actor / Identity (`TailscaleIdentity`):** Caller resolved from peer socket `<ip>:<port>` via LocalAPI WhoIs (`loginName`, `nodeName`, `nodeId`, `tags`, `remoteIp`), checked against `auth.allowedUsers` and `auth.allowedTags`.
+- **DeviceOp:** Per-device capability gate: `exec` (argv command), `files-read` (list/read/download), `files-write` (write/upload), `sessions` (list/start/attach/kill `tmux`).
+- **`allowedRoots`:** Canonical path prefixes enforced after `fs.realpath()` (`local`) or `sftp.realpath()` (`ssh`); non-empty for all `ssh` devices.
+- **Session:** Persistent `tmux` session named `[a-zA-Z0-9._-]` attached over `/api/devices/:device/sessions/:session/ws` (`tmux new -A -s <name>`).
+- **Pending Registration (`PendingDeviceRegistration`):** Unapproved remote enrollment record in `PENDING_DEVICES_PATH`, awaiting non-self admin probe/approval.
+
+### MCP Server (`@tailnet-console/mcp`) Usage Rules
+
+- Communicates solely with the backend over `TAILNET_CONSOLE_URL` (default `http://127.0.0.1:8420` for `local-dev`; set `http://<hub-tailnet-ip>:8420` in production).
+- **Always call `list-devices` first** to discover exact MagicDNS hostnames, `transport`, `allowedOps`, and `allowedRoots`.
+- **Tool selection:**
+  - `run-command` (`exec`): Stateless `argv: string[]` (never shell strings), structured `exitCode`/`stdout`/`stderr` (1 MiB output cap; backend caps `timeoutMs` at 120s, but the MCP HTTP client aborts at 35s — use `tmux` sessions for longer tasks).
+  - `list-files`, `read-file`, `write-file` (`files-read` / `files-write`): Bounded POSIX paths inside `allowedRoots` (read <=10 MiB, write <=25 MiB; `utf8` or `base64`). Prefer these over shell commands for file inspection/editing.
+  - `start-session` + `attach-session` (`sessions`): Idempotent persistent `tmux` sessions for long-running (>30s), stateful, or interactive tasks and human handoff. `attach-session` sends optional `input` (include `\n` to execute), captures output for `waitMs` (50–10,000ms, `stripAnsi` default `true`), detaches cleanly without killing `tmux`, and returns `webUrl` + `wsUrl`.
+- **Agentic Guardrails:**
+  - Treat `403` `allowedOps`/`allowedRoots` denials as hard policy boundaries; report the missing capability/root to the user rather than working around it.
+  - Never pass secrets/tokens in `argv` or paths; every allow/deny/error event is logged to `audit.jsonl`.
+  - Inventory mutations and registration approvals are not MCP tools; perform them in the Hub UI or via authenticated HTTP calls from a non-self admin device.
+
+### Backend HTTP & WebSocket Endpoint Map
+
+- **Health & Identity:** `GET /api/health`, `GET /api/whoami`
+- **Inventory:** `GET /api/devices`, `GET /api/devices/:device`, `POST /api/devices`, `PUT /api/devices/:device`, `DELETE /api/devices/:device`
+- **Enrollment:** `GET /api/enrollment/ssh-pubkey`, `GET /api/tailscale/peers`, `GET /api/registrations`, `POST /api/registrations`, `POST /api/registrations/:hostname/test`, `POST /api/registrations/:hostname/approve`, `DELETE /api/registrations/:hostname`
+- **Exec & Files:** `POST /api/devices/:device/exec`, `GET /api/devices/:device/files`, `GET /api/devices/:device/files/read`, `GET /api/devices/:device/files/download`, `PUT /api/devices/:device/files/write`, `POST /api/devices/:device/files/upload`
+- **Sessions:** `GET /api/devices/:device/sessions`, `POST /api/devices/:device/sessions`, `DELETE /api/devices/:device/sessions/:session`, `WS /api/devices/:device/sessions/:session/ws`
 
 ## Non-Negotiable Security Invariants
 
@@ -19,6 +75,8 @@
 6. **Always validate paths, symlinks, and device permissions.** Call `assertDeviceOpAllowed` and `validateRemotePath(..., device.allowedRoots)`. In `local-transport.ts`, resolve both targets and `allowedRoots` with `fs.realpath()`, reject dangling symlinks on write (`lstat` + `O_NOFOLLOW`), and surface a clear missing-`tmux` error (`brew install tmux`) without crashing.
 7. **Keep SSH/SFTP/local-exec strictly inside `packages/backend`.** `packages/mcp` and `packages/frontend` must never import `ssh2` (enforced by `scripts/check-boundaries.mjs`).
 8. **Audit every allow, deny, and error event** via `AuditLogger` (`packages/backend/src/audit/audit-logger.ts`).
+9. **Preserve direct Tailscale peer socket identity (no loopback reverse proxy in `tailscale-whois` mode).** `TailscaleAuthenticator` rejects non-Tailscale source IPs (`403 AUTH_NON_TAILNET_CALLER`), and proxying through the hub's own IP collapses remote caller identities (breaking audit attribution and registration `Node.Name` binding).
+10. **Protect enrollment & hub immutability boundaries.** `transport: local` devices are immutable via HTTP API (`devices.yaml` only); `POST /api/registrations` binds strictly to WhoIs `Node.Name` in `tailscale-whois` mode; self-probe/self-approval returns `403`; `GET /api/enrollment/ssh-pubkey` must never leak private key data.
 
 ## Keeping Context Small for Local 65K-Context Models
 

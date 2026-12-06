@@ -6,7 +6,7 @@ A Tailscale-native control plane designed around an always-on **macOS hub** (or 
 
 ```text
                                      +------------------------------------------------------+
-+------------------------+  HTTPS /  | Always-On macOS Hub (my-macbook.tailnet-name.ts.net) |
++------------------------+  HTTP /   | Always-On macOS Hub (my-macbook.tailnet-name.ts.net) |
 | Browser (xterm.js +    |  WS       |   Bind: Tailscale IP ONLY (100.x.y.z:8420)           |
 | File Browser)          |<--------->|   Auth: Tailscale LocalAPI (macos-tcp / unix)        |
 +------------------------+           |   Policy: allowedOps + allowedRoots + audit.jsonl    |
@@ -36,6 +36,12 @@ flowchart LR
   Backend <-->|"transport: local (execFile / fs / tmux)"| MacHost["Local macOS Hub"]
   Backend <-->|"transport: ssh (SSH + SFTP)"| RemoteNodes["Linux / Windows / macOS Devices"]
 ```
+
+### Hub & Node Model
+
+- **Hub (`transport: local`):** The always-on host running `@tailnet-console/backend` (serving the REST/WS API and built frontend). It manages itself locally without an SSH server, persists `devices.yaml`, `pending-devices.json`, and `audit.jsonl`, and binds strictly to its Tailscale IP (`100.64.0.0/10` / `fd7a:115c:a1e0::/48`, default port `8420`).
+- **Managed Nodes (`transport: ssh`):** Remote tailnet peers keyed by MagicDNS hostname (`<node>.<tailnet>.ts.net`) and accessed over SSH + SFTP (`Ssh2Transport`).
+- **Clients:** The browser/PWA UI and `@tailnet-console/mcp` (running on the hub or any authorized tailnet node). Because the backend authenticates each caller's direct Tailscale TCP socket via LocalAPI WhoIs, clients should connect directly over Tailscale (`http://<hub-tailnet-ip>:8420`) rather than through a loopback reverse proxy (such as `tailscale serve` forwarding to `127.0.0.1`).
 
 ## Stack Decisions
 
@@ -78,8 +84,9 @@ flowchart LR
 
 - **macOS Hub (`transport: local`):** Executes argv arrays directly via `child_process.execFile(..., { shell: false })`, validates files with `fs.realpath` + `lstat`/`O_NOFOLLOW`, and attaches to local `tmux` sessions — no SSH server required on the Mac.
 - **Linux (`transport: ssh`):** Works with Tailscale SSH or OpenSSH + SFTP + `tmux` for full `exec`, `files-read`, `files-write`, and `sessions` support.
-- **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for `exec` and SFTP file operations. POSIX `tmux` (`sessions`) requires targeting WSL or a POSIX shell environment; omit `sessions` from `allowedOps` for native Windows OpenSSH targets.
-- **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac and configure `allowedRoots` (defaults to `/Users/<user>`).
+- **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for `exec` and SFTP file operations (OpenSSH SFTP roots use `/C:/Users/<user>/Projects`). POSIX `tmux` (`sessions`) requires targeting WSL or a POSIX shell environment; omit `sessions` from `allowedOps` for native Windows OpenSSH targets.
+- **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac, enable **"Allow full disk access for remote users"** if exposing `Documents`/`Desktop`/`Downloads`, install `tmux` (`brew install tmux`) for `sessions`, and configure `allowedRoots` (e.g., `/Users/<user>`).
+- **Remote SSH Authentication Order:** `Ssh2Transport` tries Tailscale SSH (`none` auth) first, then `SSH_AUTH_SOCK` (`ssh-agent`), then `SSH_PRIVATE_KEY_PATH` if configured (for example, `ssh-keygen -t ed25519 -f ~/.config/tailnet-console/id_ed25519 -N ""`).
 
 ## Adding & Enrolling Remote Devices from the Hub
 
@@ -93,9 +100,9 @@ Once the hub is running, remote devices can be onboarded without manually editin
      ```bash
      ./scripts/register-device.sh --hub http://<hub-tailnet-ip>:8420 --user <ssh-user> --root "$HOME" --install-hub-key
      ```
-   - Defaults to `$HOME` (`~/`) and `exec`, `files-read` (pass `--op files-write` / `--op sessions` when needed). Pass `--install-hub-key` to fetch the hub's public key from `GET /api/enrollment/ssh-pubkey` (when `SSH_PRIVATE_KEY_PATH` is set) and append it idempotently to `~/.ssh/authorized_keys`.
+   - Defaults to `$HOME` (`~/`) and `exec`, `files-read` (pass `--op files-write` / `--op sessions` when needed). Pass `--install-hub-key` to fetch the hub's public key from `GET /api/enrollment/ssh-pubkey` (when `SSH_PRIVATE_KEY_PATH` is set, the hub reads `${SSH_PRIVATE_KEY_PATH}.pub` or derives the public key without exposing private key material) and append it idempotently to `~/.ssh/authorized_keys`.
    - In `tailscale-whois` mode, the hub binds the submission's MagicDNS hostname strictly to the caller's WhoIs `Node.Name` (`403` on mismatch), stores it in `PENDING_DEVICES_PATH` (`pending-devices.json`), and prevents a remote device from approving or probing its own registration (`403` on self-approval).
-   - Review `allowedOps` and `allowedRoots` (non-empty required for remote devices) on the hub UI (**Pending Remote Approvals**), click **Test SSH** (`POST /api/registrations/:hostname/test`) to verify SSH/SFTP/`tmux` connectivity before approving, and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
+   - Review `allowedOps` (`POST /api/registrations/:hostname/approve` defaults to `['files-read']` unless expanded) and `allowedRoots` (non-empty required for remote devices) on the hub UI (**Pending Remote Approvals**), click **Test SSH** (`POST /api/registrations/:hostname/test`) to verify SSH/SFTP/`tmux` connectivity before approving, and click **Approve & Add Device** (`POST /api/registrations/:hostname/approve`) or **Reject** (`DELETE /api/registrations/:hostname`).
 
 ## Local Development (No Real Devices Required)
 
@@ -158,9 +165,24 @@ If running the hub on a MacBook, macOS may still sleep when idle or when the lid
 - **Closed-lid (clamshell) caveat:** Even with `pmset -c sleep 0`, closing a MacBook lid on AC power **without an external display attached** will still put macOS to sleep unless you run in clamshell mode (AC power + external monitor + external input) or explicitly disable sleep via `pmset disablesleep 1` (use carefully: disabling sleep prevents normal thermal sleep in a bag).
 - **LaunchAgent `caffeinate` option:** Setting `TAILNET_CONSOLE_CAFFEINATE=1` in `~/.config/tailnet-console/env` makes [start-tailnet-console.sh](deploy/launchd/start-tailnet-console.sh) wrap the backend with `/usr/bin/caffeinate -i -s` (prevents idle and AC-system sleep while the backend runs). Alternatively, attach manually to a running PID with `caffeinate -i -s -w <backend_pid>`.
 
+## Browser UI & Installable PWA
+
+- **Terminal & Files:** The web UI served by the hub includes a device picker, an `@xterm/xterm` terminal with per-device **Reconnect last** `tmux` session memory (`localStorage`), a file browser (directory listing, UTF-8 text editor, raw download, and raw upload up to 25 MiB), and the **Connections** modal for peer discovery and pending approvals.
+- **PWA Shell:** `manifest.webmanifest` and `/sw.js` are bundled for installable app-shell support when served in a browser secure context (`window.isSecureContext`, such as `http://127.0.0.1` in `local-dev`); direct `http://<hub-tailnet-ip>:8420` access over Tailscale works in desktop and mobile browsers without service-worker caching.
+
 ## MCP Server Usage
 
-`@tailnet-console/mcp` exposes 7 tools (`list-devices`, `run-command`, `list-files`, `read-file`, `write-file`, `start-session`, `attach-session`) over stdio and communicates exclusively with the backend's HTTP/WS API via `TAILNET_CONSOLE_URL`.
+`@tailnet-console/mcp` exposes 7 tools over stdio and communicates exclusively with the backend's HTTP/WS API via `TAILNET_CONSOLE_URL`. It can run locally on the hub or on any authorized tailnet node (authenticated by that node's Tailscale WhoIs identity).
+
+| Tool | Required `allowedOps` | Purpose & Notes |
+| --- | --- | --- |
+| `list-devices` | *(inventory)* | Call first to discover exact MagicDNS hostnames, `transport`, `allowedOps`, and `allowedRoots`. |
+| `run-command` | `exec` | Runs `argv: string[]` (never raw shell strings); 1 MiB output cap and 35s MCP HTTP client timeout. |
+| `list-files` | `files-read` | Lists entries in a canonical POSIX path inside `allowedRoots`. |
+| `read-file` | `files-read` | Reads UTF-8 text or base64 binary (up to 10 MiB) inside `allowedRoots`. |
+| `write-file` | `files-write` | Writes UTF-8 or base64 content (up to 25 MiB) inside `allowedRoots`. |
+| `start-session` | `sessions` | Creates or ensures a detached `tmux` session (`[a-zA-Z0-9._-]`). |
+| `attach-session` | `sessions` | Attaches via WebSocket, optionally sends `input`, captures output (`waitMs` 50–10,000ms), detaches cleanly, and returns `webUrl` / `wsUrl` for human handoff. |
 
 ```json
 {
@@ -176,7 +198,7 @@ If running the hub on a MacBook, macOS may still sleep when idle or when the lid
 }
 ```
 
-Use `"TAILNET_CONSOLE_URL": "http://127.0.0.1:8420"` during `TAILNET_CONSOLE_AUTH_MODE=local-dev` testing.
+Use `"TAILNET_CONSOLE_URL": "http://127.0.0.1:8420"` during `TAILNET_CONSOLE_AUTH_MODE=local-dev` testing. See [AGENTS.md](AGENTS.md) for coding-agent, security, and MCP operator conventions.
 
 ## Alternative Deployment (Linux Host — Optional)
 
@@ -184,6 +206,7 @@ Linux `systemd` and Docker configurations are included for running the hub on a 
 
 - **systemd:** [deploy/systemd/tailnet-console.service](deploy/systemd/tailnet-console.service) with `TAILSCALE_LOCALAPI=unix` and `TAILSCALE_SOCKET=/var/run/tailscale/tailscaled.sock` in `/etc/tailnet-console/env`.
 - **Docker Compose:** [Dockerfile](Dockerfile) and [docker-compose.yml](docker-compose.yml) (`network_mode: host` + `/var/run/tailscale/tailscaled.sock:ro`, plus a commented Tailscale sidecar).
+- **Read-only inventory default:** Both `tailnet-console.service` (`ReadOnlyPaths=/etc/tailnet-console`) and `docker-compose.yml` (`devices.yaml:ro`) mount inventory read-only by default; make `DEVICES_CONFIG_PATH` and `PENDING_DEVICES_PATH` writable if enabling runtime UI/API enrollment.
 
 ## Security Baseline
 
