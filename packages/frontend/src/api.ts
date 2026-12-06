@@ -1,0 +1,123 @@
+import type {
+  DeviceSummary,
+  FileListResponse,
+  FileReadResponse,
+  FileWriteResponse,
+  SessionStartResponse,
+  TailscaleIdentity,
+  TmuxSessionInfo,
+} from '@tailnet-console/shared';
+
+async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  const text = await res.text();
+  let parsed: unknown;
+  try {
+    parsed = text ? JSON.parse(text) : {};
+  } catch {
+    throw new Error(`HTTP ${res.status}: ${text.slice(0, 200)}`);
+  }
+
+  if (!res.ok) {
+    const errMsg =
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'error' in parsed &&
+      typeof (parsed as { error?: { message?: string } }).error?.message === 'string'
+        ? (parsed as { error: { message: string } }).error.message
+        : `HTTP ${res.status}`;
+    throw new Error(errMsg);
+  }
+  return parsed as T;
+}
+
+export async function getWhoAmI(): Promise<TailscaleIdentity> {
+  const data = await fetchJson<{ identity: TailscaleIdentity }>('/api/whoami');
+  return data.identity;
+}
+
+export async function listDevices(): Promise<DeviceSummary[]> {
+  const data = await fetchJson<{ devices: DeviceSummary[] }>('/api/devices');
+  return data.devices;
+}
+
+export async function listSessions(device: string): Promise<TmuxSessionInfo[]> {
+  const data = await fetchJson<{ sessions: TmuxSessionInfo[] }>(
+    `/api/devices/${encodeURIComponent(device)}/sessions`,
+  );
+  return data.sessions;
+}
+
+export async function startSession(device: string, name: string): Promise<SessionStartResponse> {
+  return fetchJson<SessionStartResponse>(
+    `/api/devices/${encodeURIComponent(device)}/sessions`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+    },
+  );
+}
+
+export async function killSession(device: string, name: string): Promise<void> {
+  await fetchJson(
+    `/api/devices/${encodeURIComponent(device)}/sessions/${encodeURIComponent(name)}`,
+    { method: 'DELETE' },
+  );
+}
+
+export async function listFiles(device: string, remotePath: string): Promise<FileListResponse> {
+  const params = new URLSearchParams({ path: remotePath });
+  return fetchJson<FileListResponse>(
+    `/api/devices/${encodeURIComponent(device)}/files?${params.toString()}`,
+  );
+}
+
+export async function readFile(device: string, remotePath: string): Promise<FileReadResponse> {
+  const params = new URLSearchParams({ path: remotePath });
+  return fetchJson<FileReadResponse>(
+    `/api/devices/${encodeURIComponent(device)}/files/read?${params.toString()}`,
+  );
+}
+
+export async function writeFile(
+  device: string,
+  remotePath: string,
+  content: string,
+): Promise<FileWriteResponse> {
+  return fetchJson<FileWriteResponse>(
+    `/api/devices/${encodeURIComponent(device)}/files/write`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path: remotePath, content, encoding: 'utf8' }),
+    },
+  );
+}
+
+export async function uploadFile(
+  device: string,
+  remotePath: string,
+  bytes: ArrayBuffer,
+): Promise<FileWriteResponse> {
+  const params = new URLSearchParams({ path: remotePath });
+  return fetchJson<FileWriteResponse>(
+    `/api/devices/${encodeURIComponent(device)}/files/upload?${params.toString()}`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: bytes,
+    },
+  );
+}
+
+export function downloadFileUrl(device: string, remotePath: string): string {
+  const params = new URLSearchParams({ path: remotePath });
+  return `/api/devices/${encodeURIComponent(device)}/files/download?${params.toString()}`;
+}
+
+export function sessionWsUrl(device: string, session: string, cols: number, rows: number): string {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const params = new URLSearchParams({ cols: String(cols), rows: String(rows) });
+  return `${proto}//${window.location.host}/api/devices/${encodeURIComponent(device)}/sessions/${encodeURIComponent(session)}/ws?${params.toString()}`;
+}

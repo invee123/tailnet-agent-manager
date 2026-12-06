@@ -1,0 +1,93 @@
+# Copy to ~/.config/tailnet-console/devices.yaml (or config/devices.yaml, which is gitignored)
+# and customize for your tailnet.
+# Keys MUST be MagicDNS hostnames from `tailscale status` so the backend never relies on arbitrary IPs.
+
+defaults:
+  sshPort: 22
+  connectTimeoutMs: 10000
+  commandTimeoutMs: 30000
+
+auth:
+  # Optional Tailscale user login allowlist (from Tailscale LocalAPI WhoIs UserProfile.LoginName).
+  # Leave empty (`allowedUsers: []`) to accept any authenticated user on your tailnet,
+  # or restrict explicitly to your Tailscale login email(s):
+  allowedUsers:
+    - you@example.com
+  # Optional node tag allowlist for incoming client nodes (e.g. ["tag:admin-workstation"]).
+  allowedTags: []
+
+devices:
+  # Primary always-on macOS hub, managed locally without SSH.
+  # Tailscale SSH server support on macOS depends on the install variant and is often disabled,
+  # so transport: local uses child_process.execFile (no shell), fs/realpath file access, and local tmux.
+  # Run `brew install tmux` on the Mac if you enable `sessions`.
+  my-macbook.tailnet-name.ts.net:
+    displayName: "macOS Hub (Local)"
+    transport: local
+    tags:
+      - macos
+      - hub
+    # Permitted operations:
+    # - exec: run argv commands via child_process.execFile (no shell)
+    # - files-read / files-write: read/write files inside allowedRoots with realpath checks
+    # - sessions: resumable local tmux terminal sessions (requires `brew install tmux`)
+    allowedOps:
+      - exec
+      - files-read
+      - files-write
+      - sessions
+    # Leading `~/` expands to $HOME on transport: local devices.
+    allowedRoots:
+      - ~/Projects
+      - ~/Documents
+
+  # Managed Linux workstation / server over Tailscale SSH (or OpenSSH) + SFTP.
+  linux-workstation.tailnet-name.ts.net:
+    displayName: "Linux Workstation"
+    transport: ssh
+    sshUser: youruser
+    sshPort: 22
+    tags:
+      - linux
+      - workstation
+    allowedOps:
+      - exec
+      - files-read
+      - files-write
+      - sessions
+    allowedRoots:
+      - /home/youruser
+      - /srv
+
+  # Managed Windows desktop over OpenSSH Server (or WSL SSH).
+  # Note: POSIX tmux sessions require WSL or a POSIX shell; omit `sessions` if targeting native Windows OpenSSH.
+  windows-desktop.tailnet-name.ts.net:
+    displayName: "Windows Desktop"
+    transport: ssh
+    sshUser: youruser
+    sshPort: 22
+    tags:
+      - windows
+      - desktop
+    allowedOps:
+      - exec
+      - files-read
+    allowedRoots:
+      - /Users/youruser/Projects
+
+  # Optional additional tailnet nodes (examples, commented out):
+  # secondary-mac.tailnet-name.ts.net:
+  #   displayName: "Secondary Mac"
+  #   transport: ssh
+  #   sshUser: youruser
+  #   tags: [macos]
+  #   allowedOps: [files-read, sessions]
+  #   allowedRoots: [/Users/youruser/Projects]
+  #
+  # homelab.tailnet-name.ts.net:
+  #   displayName: "Homelab Server"
+  #   transport: ssh
+  #   sshUser: ops
+  #   tags: [linux, homelab]
+  #   allowedOps: [exec, files-read, sessions]
+  #   allowedRoots: [/home/ops]

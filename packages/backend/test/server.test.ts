@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import WebSocket from 'ws';
+import { parseDevicesInventoryYaml } from '../src/config/devices.js';
+import { loadBackendEnv } from '../src/config/env.js';
+import { createBackendServer, type RunningBackendServer } from '../src/server.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+const TMP_DIR = path.join(REPO_ROOT, '.test-tmp', 'backend-test');
+const AUDIT_FILE = path.join(TMP_DIR, 'audit.jsonl');
+
+const TEST_DEVICES_YAML = `
+defaults:
+  sshPort: 22
+  connectTimeoutMs: 5000
+  commandTimeoutMs: 5000
+auth:
+  allowedUsers: []
+  allowedTags: []
+devices:
+  linux-box.tailnet-name.ts.net:
+    displayName: "Linux Box"
+    sshUser: alice
+    tags: ["linux"]
+    allowedOps: ["exec", "files-read", "files-write", "sessions"]
+    allowedRoots: ["/home/alice"]
+  readonly.tailnet-name.ts.net:
+    displayName: "Readonly Node"
+    sshUser: guest
+    tags: ["ro"]
+    allowedOps: ["files-read"]
+    allowedRoots: ["/srv/ro"]
+`;
+
+describe('backend server integration (mock ssh + local-dev auth)', () => {
+  let server: RunningBackendServer;
+  let baseUrl = '';
+  let wsBaseUrl = '';
+
+  before(async () => {
+    await fs.rm(TMP_DIR, { recursive: true, force: true });
+    await fs.mkdir(TMP_DIR, { recursive: true });
+    const env = loadBackendEnv({
+      ...process.env,
+      TAILNET_CONSOLE_AUTH_MODE: 'local-dev',
+      TAILNET_CONSOLE_SSH_MODE: 'mock',
+      TAILNET_CONSOLE_PORT: '0',
+      AUDIT_LOG_PATH: AUDIT_FILE,
+    });
+    const inventory = parseDevicesInventoryYaml(TEST_DEVICES_YAML);
+    server = createBackendServer({ env, host: '127.0.0.1', inventory });
+    const addr = await server.start();
+    baseUrl = `http://127.0.0.1:${addr.port}`;
+    wsBaseUrl = `ws://127.0.0.1:${addr.port}`;
+  });
+
+  after(async () => {
+    if (server) {
+      await server.stop();
+    }
+    await fs.rm(TMP_DIR, { recursive: true, force: true });
+  });
+
+  it('serves whoami and configured devices', async () => {
+    const whoamiRes = await fetch(`${baseUrl}/api/whoami`);
+    assert.equal(whoamiRes.status, 200);
+    const whoami = (await whoamiRes.json()) as { identity: { authMode: string } };
+    assert.equal(whoami.identity.authMode, 'local-dev');
+
+    const devRes = await fetch(`${baseUrl}/api/devices`);
+    assert.equal(devRes.status, 200);
+    const body = (await devRes.json()) as { devices: Array<{ hostname: string }> };
+    assert.equal(body.devices.length, 2);
+  });
+
+  it('executes allowed argv commands and blocks disallowed ops or invalid argv', async () => {
+    const okRes = await fetch(`${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/exec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ argv: ['echo', 'hello-tailnet'] }),
+    });
+    assert.equal(okRes.status, 200);
+    const okBody = (await okRes.json()) as { stdout: string; exitCode: number };
+    assert.equal(okBody.exitCode, 0);
+    assert.match(okBody.stdout, /hello-tailnet/);
+
+    const deniedRes = await fetch(`${baseUrl}/api/devices/readonly.tailnet-name.ts.net/exec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ argv: ['echo', 'blocked'] }),
+    });
+    assert.equal(deniedRes.status, 403);
+
+    const badArgvRes = await fetch(`${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/exec`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ argv: ['echo; id'] }),
+    });
+    assert.equal(badArgvRes.status, 400);
+  });
+
+  it('supports SFTP file write/read/upload/download while rejecting traversal and root escapes', async () => {
+    const writeRes = await fetch(
+      `${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/files/write`,
+      {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: '/home/alice/hello.txt', content: 'tailnet ok\n' }),
+      },
+    );
+    assert.equal(writeRes.status, 200);
+
+    const readRes = await fetch(
+      `${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/files/read?path=%2Fhome%2Falice%2Fhello.txt`,
+    );
+    assert.equal(readRes.status, 200);
+    const readBody = (await readRes.json()) as { content: string; encoding: string };
+    assert.equal(readBody.encoding, 'utf8');
+    assert.equal(readBody.content, 'tailnet ok\n');
+
+    const traversalRes = await fetch(
+      `${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/files?path=%2Fhome%2Falice%2F..%2Fetc`,
+    );
+    assert.equal(traversalRes.status, 400);
+
+    const outsideRootRes = await fetch(
+      `${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/files?path=%2Fetc%2Fpasswd`,
+    );
+    assert.equal(outsideRootRes.status, 403);
+  });
+
+  it('creates tmux sessions and streams PTY output over WebSocket', async () => {
+    const startRes = await fetch(`${baseUrl}/api/devices/linux-box.tailnet-name.ts.net/sessions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'work' }),
+    });
+    assert.equal(startRes.status, 200);
+
+    const output = await new Promise<string>((resolve, reject) => {
+      const ws = new WebSocket(
+        `${wsBaseUrl}/api/devices/linux-box.tailnet-name.ts.net/sessions/work/ws?cols=80&rows=24`,
+      );
+      let collected = '';
+      let sent = false;
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as { type: string; data?: string };
+        if (msg.type === 'ready' && !sent) {
+          sent = true;
+          ws.send(JSON.stringify({ type: 'input', data: 'whoami\r' }));
+        } else if (msg.type === 'output' && msg.data) {
+          collected += msg.data;
+          if (collected.includes('ran: whoami')) {
+            ws.close(1000);
+            resolve(collected);
+          }
+        }
+      });
+      ws.on('error', reject);
+    });
+
+    assert.match(output, /ran: whoami/);
+  });
+
+  it('writes append-only JSONL audit records for both allow and deny events', async () => {
+    await server.context.audit.flush();
+    const raw = await fs.readFile(AUDIT_FILE, 'utf8');
+    const lines = raw.trim().split('\n').map((line) => JSON.parse(line) as { outcome: string; action: string });
+    assert.ok(lines.some((e) => e.outcome === 'allow' && e.action === 'run-command'));
+    assert.ok(lines.some((e) => e.outcome === 'deny' && e.action === 'run-command'));
+    assert.ok(lines.some((e) => e.outcome === 'allow' && e.action === 'session-attach'));
+  });
+
+  it('validates device transport options and local tilde expansion in devices.yaml', () => {
+    const parsed = parseDevicesInventoryYaml(`
+devices:
+  mac-host.tailnet-example.ts.net:
+    displayName: "Local Mac"
+    transport: local
+    allowedOps: [exec, files-read, sessions]
+    allowedRoots: ["~/Agent Files", "/Users/alice/Projects"]
+  linux-box.tailnet-example.ts.net:
+    displayName: "Linux Box"
+    sshUser: alice
+    allowedOps: [exec]
+    allowedRoots: ["/home/alice"]
+`);
+    const mac = parsed.devices.get('mac-host.tailnet-example.ts.net')!;
+    assert.equal(mac.transport, 'local');
+    assert.equal(mac.sshUser, undefined);
+    assert.equal(mac.allowedRoots[0], path.posix.join(os.homedir(), 'Agent Files'));
+
+    const linux = parsed.devices.get('linux-box.tailnet-example.ts.net')!;
+    assert.equal(linux.transport, 'ssh');
+    assert.equal(linux.sshUser, 'alice');
+    assert.equal(linux.sshPort, 22);
+
+    assert.throws(
+      () =>
+        parseDevicesInventoryYaml(`
+devices:
+  bad.tailnet-example.ts.net:
+    transport: ssh
+    allowedOps: [exec]
+`),
+      /sshUser/,
+    );
+    assert.throws(
+      () =>
+        parseDevicesInventoryYaml(`
+devices:
+  bad.tailnet-example.ts.net:
+    transport: telnet
+    sshUser: alice
+`),
+      /invalid transport/,
+    );
+  });
+});

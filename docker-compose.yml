@@ -1,0 +1,84 @@
+# OPTIONAL Linux/Docker alternative (macOS launchd under deploy/launchd/ is the
+# primary deployment path for a macOS hub).
+#
+# Tailnet Console deployment via Docker Compose on a Linux host.
+#
+# Tailscale access strategy:
+# 1) Default below: network_mode: host + bind-mount host tailscaled.sock.
+#    - Preserves real Tailscale client source IPs (100.64.0.0/10) for LocalAPI WhoIs.
+#    - Lets TAILNET_CONSOLE_HOST bind directly to the host's Tailscale interface IP.
+#    - Uses host MagicDNS resolution for outbound SSH/SFTP to *.ts.net targets.
+#
+# 2) Alternative (commented below): dedicated Tailscale sidecar container.
+#    - Isolates tailnet-console from host networking via `network_mode: service:tailscale`.
+#    - Shares tailscaled.sock via a shared tmpfs/volume so LocalAPI WhoIs still works.
+#    - Requires TS_AUTHKEY (or persisted state volume) for the sidecar node.
+
+services:
+  tailnet-console:
+    build: .
+    container_name: tailnet-console
+    restart: unless-stopped
+    network_mode: host
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp
+    environment:
+      # Set explicitly to your Linux host's Tailscale IP (100.x.y.z), or omit to auto-discover
+      # via /var/run/tailscale/tailscaled.sock. Never set 0.0.0.0.
+      TAILNET_CONSOLE_HOST: "${TAILNET_CONSOLE_HOST:-}"
+      TAILNET_CONSOLE_PORT: "8420"
+      TAILNET_CONSOLE_AUTH_MODE: "tailscale-whois"
+      TAILNET_CONSOLE_SSH_MODE: "ssh2"
+      TAILSCALE_LOCALAPI: "unix"
+      TAILSCALE_SOCKET: "/var/run/tailscale/tailscaled.sock"
+      DEVICES_CONFIG_PATH: "/app/config/devices.yaml"
+      AUDIT_LOG_PATH: "/var/log/tailnet-console/audit.jsonl"
+    volumes:
+      - ./config/devices.yaml:/app/config/devices.yaml:ro
+      - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock:ro
+      - ./logs:/var/log/tailnet-console
+
+# --- Optional Tailscale Sidecar Pattern ---
+# services:
+#   tailscale:
+#     image: tailscale/tailscale:stable
+#     hostname: tailnet-console
+#     restart: unless-stopped
+#     cap_add:
+#       - NET_ADMIN
+#       - SYS_MODULE
+#     devices:
+#       - /dev/net/tun:/dev/net/tun
+#     environment:
+#       TS_AUTHKEY: "${TS_AUTHKEY}"
+#       TS_STATE_DIR: "/var/lib/tailscale"
+#       TS_SOCKET: "/var/run/tailscale/tailscaled.sock"
+#     volumes:
+#       - tailscale-state:/var/lib/tailscale
+#       - tailscale-sock:/var/run/tailscale
+#
+#   tailnet-console:
+#     build: .
+#     network_mode: "service:tailscale"
+#     depends_on:
+#       - tailscale
+#     environment:
+#       TAILNET_CONSOLE_PORT: "8420"
+#       TAILNET_CONSOLE_AUTH_MODE: "tailscale-whois"
+#       TAILSCALE_LOCALAPI: "unix"
+#       TAILSCALE_SOCKET: "/var/run/tailscale/tailscaled.sock"
+#       DEVICES_CONFIG_PATH: "/app/config/devices.yaml"
+#       AUDIT_LOG_PATH: "/var/log/tailnet-console/audit.jsonl"
+#     volumes:
+#       - ./config/devices.yaml:/app/config/devices.yaml:ro
+#       - tailscale-sock:/var/run/tailscale:ro
+#       - ./logs:/var/log/tailnet-console
+#
+# volumes:
+#   tailscale-state:
+#   tailscale-sock:

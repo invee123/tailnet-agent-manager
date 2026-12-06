@@ -1,0 +1,42 @@
+# OPTIONAL Linux alternative (macOS launchd under deploy/launchd/ is the primary deploy path).
+[Unit]
+Description=Tailnet Console (Tailscale SSH/SFTP/tmux web & MCP backend)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+Requires=tailscaled.service
+
+[Service]
+Type=simple
+User=tailnet-console
+Group=tailnet-console
+# Adjust if tailscaled.sock uses a dedicated group or tailscale operator permissions:
+SupplementaryGroups=tailscale
+WorkingDirectory=/opt/tailnet-console
+EnvironmentFile=/etc/tailnet-console/env
+ExecStart=/usr/bin/node /opt/tailnet-console/packages/backend/dist/index.js
+Restart=on-failure
+RestartSec=5
+
+# Sandboxing & privilege hardening
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadOnlyPaths=/etc/tailnet-console /opt/tailnet-console
+ReadWritePaths=/var/log/tailnet-console
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0027
+# Note: MemoryDenyWriteExecute is omitted because Node.js/V8 JIT requires executable memory pages.
+
+[Install]
+WantedBy=multi-user.target

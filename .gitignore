@@ -1,0 +1,22 @@
+# Real device inventory (keep local; track only config/devices.yaml.example)
+config/devices.yaml
+
+# Dependencies and build outputs
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Runtime logs and audit trails
+logs/
+*.jsonl
+
+# Local environment and OS files
+.env
+.env.*
+!.env.example
+.DS_Store
+
+# Test & coverage artifacts
+coverage/
+.test-tmp/

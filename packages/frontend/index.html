@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Tailnet Console</title>
+  </head>
+  <body>
+    <div id="app" class="shell">
+      <header class="topbar">
+        <div class="topbar-brand">
+          <span class="dot"></span>
+          <strong>Tailnet Console</strong>
+          <span id="active-device-badge" class="badge muted">No device selected</span>
+        </div>
+        <div id="whoami-badge" class="badge">Authenticating...</div>
+      </header>
+
+      <div id="error-banner" class="error-banner hidden" role="alert"></div>
+
+      <div class="workspace">
+        <aside class="sidebar">
+          <div class="sidebar-header">
+            <span>Tailnet Devices</span>
+            <button id="refresh-devices-btn" class="btn small" type="button">Refresh</button>
+          </div>
+          <div id="device-list" class="device-list"></div>
+        </aside>
+
+        <main class="main-panel">
+          <nav class="tabs" aria-label="Workspace views">
+            <button id="tab-terminal" class="tab active" type="button">Terminal (tmux)</button>
+            <button id="tab-files" class="tab" type="button">Files (SFTP)</button>
+          </nav>
+
+          <section id="panel-terminal" class="panel"></section>
+          <section id="panel-files" class="panel hidden"></section>
+        </main>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
