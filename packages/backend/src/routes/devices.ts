@@ -1,32 +1,10 @@
-import { SecurityError, validateMagicDnsHostname } from '@tailnet-console/shared';
+import { validateMagicDnsHostname } from '@tailnet-console/shared';
 import { validateRemoteDeviceInput } from '../config/devices.js';
-import { type BackendContext, type HttpRouter, readJsonBody, type RequestContext, sendJson } from '../router.js';
-import { requireDevice, runAuditedControlOp } from './helpers.js';
+import { type HttpRouter, readJsonBody, sendJson } from '../router.js';
+import { assertNotSelfTarget, requireDevice, runAuditedControlOp } from './helpers.js';
 
-function assertNotSelfEnrollment(
-  ctx: BackendContext,
-  reqCtx: RequestContext,
-  targetHostname: string,
-): void {
-  if (ctx.authMode !== 'tailscale-whois') return;
-  let callerHost: string;
-  try {
-    callerHost = validateMagicDnsHostname(reqCtx.identity.nodeName);
-  } catch {
-    throw new SecurityError(
-      'AUTH_NODE_HOSTNAME_REQUIRED',
-      'Tailscale WhoIs did not provide a valid MagicDNS node name for caller',
-      403,
-    );
-  }
-  if (callerHost === targetHostname) {
-    throw new SecurityError(
-      'SELF_APPROVAL_FORBIDDEN',
-      'A device cannot add or modify its own inventory entry; manage it from the hub or another admin device',
-      403,
-    );
-  }
-}
+const SELF_ENROLLMENT_MSG =
+  'A device cannot add or modify its own inventory entry; manage it from the hub or another admin device';
 
 export function registerDeviceRoutes(router: HttpRouter): void {
   router.add('GET', '/api/health', async (_ctx, reqCtx) => {
@@ -79,7 +57,7 @@ export function registerDeviceRoutes(router: HttpRouter): void {
           body,
           ctx.inventory.defaults.sshPort,
         );
-        assertNotSelfEnrollment(ctx, reqCtx, validated.hostname);
+        assertNotSelfTarget(ctx, reqCtx, validated.hostname, SELF_ENROLLMENT_MSG);
         const created = await ctx.inventoryStore.addRemoteDevice(validated);
         await ctx.registrationStore.delete(created.hostname);
         return created;
@@ -107,7 +85,7 @@ export function registerDeviceRoutes(router: HttpRouter): void {
           body,
           ctx.inventory.defaults.sshPort,
         );
-        assertNotSelfEnrollment(ctx, reqCtx, validated.hostname);
+        assertNotSelfTarget(ctx, reqCtx, validated.hostname, SELF_ENROLLMENT_MSG);
         return ctx.inventoryStore.updateRemoteDevice(validated.hostname, validated);
       },
     );
@@ -128,7 +106,7 @@ export function registerDeviceRoutes(router: HttpRouter): void {
       },
       async () => {
         const hostname = validateMagicDnsHostname(rawDevice);
-        assertNotSelfEnrollment(ctx, reqCtx, hostname);
+        assertNotSelfTarget(ctx, reqCtx, hostname, SELF_ENROLLMENT_MSG);
         await ctx.inventoryStore.deleteRemoteDevice(hostname);
         return hostname;
       },

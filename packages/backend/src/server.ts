@@ -70,7 +70,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
   const registrationStore = options.registrationStore ?? new RegistrationStore();
   const allowPeerDiscovery =
     options.env.authMode === 'tailscale-whois' || options.localApiClient !== undefined;
-  const transport =
+  const transport: SshTransport =
     options.transport ??
     (options.env.sshMode === 'mock'
       ? new MockSshTransport()
@@ -149,6 +149,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
           });
         });
       });
+      await transport.close?.();
       await audit.flush();
     },
   };

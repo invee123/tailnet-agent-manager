@@ -118,6 +118,15 @@ devices:
       () => transport.exec(device, ['/bin/sleep', '5'], { cwd: ALLOWED_ROOT, timeoutMs: 100 }),
       (err: unknown) => err instanceof SecurityError && err.code === 'EXEC_TIMEOUT' && err.statusCode === 504,
     );
+
+    const bigOutRes = await transport.exec(
+      device,
+      [process.execPath, '-e', 'process.stdout.write("x".repeat(2_500_000))'],
+      { cwd: ALLOWED_ROOT, timeoutMs: 5000 },
+    );
+    assert.equal(bigOutRes.exitCode, 0);
+    assert.equal(bigOutRes.truncated, true);
+    assert.equal(Buffer.byteLength(bigOutRes.stdout, 'utf8'), 1024 * 1024);
   });
 
   it('supports read/write/list inside allowedRoots while blocking traversal and symlink escapes', async () => {

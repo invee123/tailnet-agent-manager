@@ -1,20 +1,24 @@
 import type { DeviceSummary } from '@tailnet-console/shared';
+import { el, makeChip } from './dom.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 function createTrashIcon(): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
-  svg.setAttribute('viewBox', '0 0 16 16');
-  svg.setAttribute('width', '13');
-  svg.setAttribute('height', '13');
-  svg.setAttribute('fill', 'none');
-  svg.setAttribute('stroke', 'currentColor');
-  svg.setAttribute('stroke-width', '1.4');
-  svg.setAttribute('stroke-linecap', 'round');
-  svg.setAttribute('stroke-linejoin', 'round');
-  svg.setAttribute('aria-hidden', 'true');
-  svg.setAttribute('class', 'device-card-remove-icon');
-
+  for (const [k, v] of [
+    ['viewBox', '0 0 16 16'],
+    ['width', '13'],
+    ['height', '13'],
+    ['fill', 'none'],
+    ['stroke', 'currentColor'],
+    ['stroke-width', '1.4'],
+    ['stroke-linecap', 'round'],
+    ['stroke-linejoin', 'round'],
+    ['aria-hidden', 'true'],
+    ['class', 'device-card-remove-icon'],
+  ] as const) {
+    svg.setAttribute(k, v);
+  }
   const path = document.createElementNS(SVG_NS, 'path');
   path.setAttribute(
     'd',
@@ -67,87 +71,76 @@ export class DevicePicker {
   private render(): void {
     this.container.replaceChildren();
     if (this.devices.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'badge muted';
-      empty.textContent = 'No devices configured';
-      this.container.appendChild(empty);
+      this.container.append(el('div', { className: 'badge muted', text: 'No devices configured' }));
       return;
     }
 
     for (const device of this.devices) {
-      const card = document.createElement('div');
       const selected = device.hostname === this.selectedHostname ? ' selected' : '';
       const removable = device.transport === 'ssh' ? ' has-remove' : '';
-      card.className = `device-card${selected}${removable}`;
 
-      const selectBtn = document.createElement('button');
-      selectBtn.type = 'button';
-      selectBtn.className = 'device-card-select';
+      const selectBtn = el(
+        'button',
+        {
+          type: 'button',
+          className: 'device-card-select',
+          on: {
+            click: () => {
+              this.selectedHostname = device.hostname;
+              this.render();
+              this.onSelect(device);
+            },
+          },
+        },
+        el('div', { className: 'device-title', text: device.displayName }),
+        el('div', {
+          className: 'device-host',
+          text:
+            device.transport === 'local'
+              ? `local (${device.hostname})`
+              : `${device.sshUser ?? 'ssh'}@${device.hostname}`,
+        }),
+        el(
+          'div',
+          { className: 'chip-row' },
+          makeChip(device.transport),
+          ...device.allowedOps.map((op) => makeChip(op, 'chip op')),
+          ...device.tags.map((tag) => makeChip(tag)),
+        ),
+      );
 
-      const title = document.createElement('div');
-      title.className = 'device-title';
-      title.textContent = device.displayName;
-
-      const host = document.createElement('div');
-      host.className = 'device-host';
-      host.textContent =
-        device.transport === 'local'
-          ? `local (${device.hostname})`
-          : `${device.sshUser ?? 'ssh'}@${device.hostname}`;
-
-      const chips = document.createElement('div');
-      chips.className = 'chip-row';
-      const transportChip = document.createElement('span');
-      transportChip.className = 'chip';
-      transportChip.textContent = device.transport;
-      chips.appendChild(transportChip);
-      for (const op of device.allowedOps) {
-        const chip = document.createElement('span');
-        chip.className = 'chip op';
-        chip.textContent = op;
-        chips.appendChild(chip);
-      }
-      for (const tag of device.tags) {
-        const chip = document.createElement('span');
-        chip.className = 'chip';
-        chip.textContent = tag;
-        chips.appendChild(chip);
-      }
-
-      selectBtn.append(title, host, chips);
-      selectBtn.addEventListener('click', () => {
-        this.selectedHostname = device.hostname;
-        this.render();
-        this.onSelect(device);
-      });
-      card.appendChild(selectBtn);
-
+      let removeBtn: HTMLButtonElement | null = null;
       if (device.transport === 'ssh') {
-        const removeBtn = document.createElement('button');
-        removeBtn.type = 'button';
-        removeBtn.className = 'btn danger device-card-remove';
-        removeBtn.setAttribute('aria-label', `Delete ${device.displayName}`);
-        removeBtn.title = `Delete ${device.displayName}`;
-        const label = document.createElement('span');
-        label.className = 'device-card-remove-label';
-        label.textContent = 'Delete';
-        removeBtn.append(createTrashIcon(), label);
-        removeBtn.disabled = this.removingHostnames.has(device.hostname);
-        removeBtn.addEventListener('click', () => {
-          if (this.removingHostnames.has(device.hostname)) return;
-          this.removingHostnames.add(device.hostname);
-          removeBtn.disabled = true;
-          void Promise.resolve(this.onRemove(device)).finally(() => {
-            this.removingHostnames.delete(device.hostname);
-            if (removeBtn.isConnected) {
-              removeBtn.disabled = false;
-            }
-          });
-        });
-        card.appendChild(removeBtn);
+        removeBtn = el(
+          'button',
+          {
+            type: 'button',
+            className: 'btn danger device-card-remove',
+            title: `Delete ${device.displayName}`,
+            disabled: this.removingHostnames.has(device.hostname),
+            attrs: { 'aria-label': `Delete ${device.displayName}` },
+            on: {
+              click: () => {
+                if (this.removingHostnames.has(device.hostname)) return;
+                this.removingHostnames.add(device.hostname);
+                if (removeBtn) removeBtn.disabled = true;
+                void Promise.resolve(this.onRemove(device)).finally(() => {
+                  this.removingHostnames.delete(device.hostname);
+                  if (removeBtn && removeBtn.isConnected) {
+                    removeBtn.disabled = false;
+                  }
+                });
+              },
+            },
+          },
+          createTrashIcon(),
+          el('span', { className: 'device-card-remove-label', text: 'Delete' }),
+        );
       }
 
-      this.container.appendChild(card);
+      this.container.append(
+        el('div', { className: `device-card${selected}${removable}` }, selectBtn, removeBtn),
+      );
     }
   }
 }

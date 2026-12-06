@@ -15,6 +15,14 @@ import type {
   TmuxSessionInfo,
 } from '@tailnet-console/shared';
 
+function jsonRequestInit(method: string, body: unknown): RequestInit {
+  return {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  };
+}
+
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('X-Tailnet-Console-Client', 'web');
@@ -41,74 +49,56 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export async function getWhoAmI(): Promise<TailscaleIdentity> {
-  const data = await fetchJson<{ identity: TailscaleIdentity }>('/api/whoami');
-  return data.identity;
+  return (await fetchJson<{ identity: TailscaleIdentity }>('/api/whoami')).identity;
 }
 
 export async function listDevices(): Promise<DeviceSummary[]> {
-  const data = await fetchJson<{ devices: DeviceSummary[] }>('/api/devices');
-  return data.devices;
+  return (await fetchJson<{ devices: DeviceSummary[] }>('/api/devices')).devices;
 }
 
 export async function addDevice(body: DeviceUpsertRequest): Promise<DeviceSummary> {
-  const data = await fetchJson<{ device: DeviceSummary }>('/api/devices', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  return data.device;
+  return (await fetchJson<{ device: DeviceSummary }>('/api/devices', jsonRequestInit('POST', body))).device;
 }
 
 export async function updateDevice(
   hostname: string,
   body: Omit<DeviceUpsertRequest, 'hostname'>,
 ): Promise<DeviceSummary> {
-  const data = await fetchJson<{ device: DeviceSummary }>(
-    `/api/devices/${encodeURIComponent(hostname)}`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  );
-  return data.device;
+  return (
+    await fetchJson<{ device: DeviceSummary }>(
+      `/api/devices/${encodeURIComponent(hostname)}`,
+      jsonRequestInit('PUT', body),
+    )
+  ).device;
 }
 
 export async function deleteDevice(hostname: string): Promise<void> {
-  await fetchJson(`/api/devices/${encodeURIComponent(hostname)}`, {
-    method: 'DELETE',
-  });
+  await fetchJson(`/api/devices/${encodeURIComponent(hostname)}`, { method: 'DELETE' });
 }
 
 export async function listTailscalePeers(): Promise<TailscalePeerInfo[]> {
-  const data = await fetchJson<{ peers: TailscalePeerInfo[] }>('/api/tailscale/peers');
-  return data.peers;
+  return (await fetchJson<{ peers: TailscalePeerInfo[] }>('/api/tailscale/peers')).peers;
 }
 
 export async function listPendingRegistrations(): Promise<PendingDeviceRegistration[]> {
-  const data = await fetchJson<{ registrations: PendingDeviceRegistration[] }>('/api/registrations');
-  return data.registrations;
+  return (await fetchJson<{ registrations: PendingDeviceRegistration[] }>('/api/registrations'))
+    .registrations;
 }
 
 export async function approveRegistration(
   hostname: string,
   body: ApproveRegistrationRequest,
 ): Promise<DeviceSummary> {
-  const data = await fetchJson<{ device: DeviceSummary }>(
-    `/api/registrations/${encodeURIComponent(hostname)}/approve`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  );
-  return data.device;
+  return (
+    await fetchJson<{ device: DeviceSummary }>(
+      `/api/registrations/${encodeURIComponent(hostname)}/approve`,
+      jsonRequestInit('POST', body),
+    )
+  ).device;
 }
 
 export async function rejectRegistration(hostname: string): Promise<void> {
-  await fetchJson(`/api/registrations/${encodeURIComponent(hostname)}`, {
-    method: 'DELETE',
-  });
+  await fetchJson(`/api/registrations/${encodeURIComponent(hostname)}`, { method: 'DELETE' });
 }
 
 export async function getHubSshPublicKey(): Promise<HubSshPublicKeyResponse> {
@@ -119,32 +109,26 @@ export async function testPendingRegistration(
   hostname: string,
   body: SshProbeRequest,
 ): Promise<SshProbeResult> {
-  const data = await fetchJson<{ result: SshProbeResult }>(
-    `/api/registrations/${encodeURIComponent(hostname)}/test`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    },
-  );
-  return data.result;
+  return (
+    await fetchJson<{ result: SshProbeResult }>(
+      `/api/registrations/${encodeURIComponent(hostname)}/test`,
+      jsonRequestInit('POST', body),
+    )
+  ).result;
 }
 
 export async function listSessions(device: string): Promise<TmuxSessionInfo[]> {
-  const data = await fetchJson<{ sessions: TmuxSessionInfo[] }>(
-    `/api/devices/${encodeURIComponent(device)}/sessions`,
-  );
-  return data.sessions;
+  return (
+    await fetchJson<{ sessions: TmuxSessionInfo[] }>(
+      `/api/devices/${encodeURIComponent(device)}/sessions`,
+    )
+  ).sessions;
 }
 
 export async function startSession(device: string, name: string): Promise<SessionStartResponse> {
   return fetchJson<SessionStartResponse>(
     `/api/devices/${encodeURIComponent(device)}/sessions`,
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name }),
-    },
+    jsonRequestInit('POST', { name }),
   );
 }
 
@@ -176,11 +160,7 @@ export async function writeFile(
 ): Promise<FileWriteResponse> {
   return fetchJson<FileWriteResponse>(
     `/api/devices/${encodeURIComponent(device)}/files/write`,
-    {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ path: remotePath, content, encoding: 'utf8' }),
-    },
+    jsonRequestInit('PUT', { path: remotePath, content, encoding: 'utf8' }),
   );
 }
 

@@ -1,5 +1,6 @@
 import type { DeviceSummary, FileEntry } from '@tailnet-console/shared';
 import { downloadFileUrl, listFiles, readFile, uploadFile, writeFile } from './api.js';
+import { el } from './dom.js';
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -39,43 +40,54 @@ export class FilesView {
     container: HTMLElement,
     private readonly onError: (message: string) => void,
   ) {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'toolbar';
+    this.upBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Up',
+      on: { click: () => void this.navigate(parentPosixPath(this.currentPath)) },
+    });
+    this.pathInput = el('input', {
+      className: 'input grow',
+      value: '/',
+      on: {
+        keydown: (e) => {
+          if (e.key === 'Enter') void this.navigate(this.pathInput.value.trim());
+        },
+      },
+    });
+    this.goBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Open',
+      on: { click: () => void this.navigate(this.pathInput.value.trim()) },
+    });
+    this.refreshBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Refresh',
+      on: { click: () => void this.navigate(this.currentPath) },
+    });
+    this.newFileBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'New File',
+      on: { click: () => this.openModal(joinPosixPath(this.currentPath, 'untitled.txt'), '', true) },
+    });
+    this.uploadInput = el('input', {
+      type: 'file',
+      className: 'hidden',
+      on: { change: () => void this.handleUpload() },
+    });
+    this.uploadBtn = el('button', {
+      type: 'button',
+      className: 'btn primary',
+      text: 'Upload',
+      on: { click: () => this.uploadInput.click() },
+    });
 
-    this.upBtn = document.createElement('button');
-    this.upBtn.type = 'button';
-    this.upBtn.className = 'btn';
-    this.upBtn.textContent = 'Up';
-
-    this.pathInput = document.createElement('input');
-    this.pathInput.className = 'input grow';
-    this.pathInput.value = '/';
-
-    this.goBtn = document.createElement('button');
-    this.goBtn.type = 'button';
-    this.goBtn.className = 'btn';
-    this.goBtn.textContent = 'Open';
-
-    this.refreshBtn = document.createElement('button');
-    this.refreshBtn.type = 'button';
-    this.refreshBtn.className = 'btn';
-    this.refreshBtn.textContent = 'Refresh';
-
-    this.newFileBtn = document.createElement('button');
-    this.newFileBtn.type = 'button';
-    this.newFileBtn.className = 'btn';
-    this.newFileBtn.textContent = 'New File';
-
-    this.uploadBtn = document.createElement('button');
-    this.uploadBtn.type = 'button';
-    this.uploadBtn.className = 'btn primary';
-    this.uploadBtn.textContent = 'Upload';
-
-    this.uploadInput = document.createElement('input');
-    this.uploadInput.type = 'file';
-    this.uploadInput.className = 'hidden';
-
-    toolbar.append(
+    const toolbar = el(
+      'div',
+      { className: 'toolbar' },
       this.upBtn,
       this.pathInput,
       this.goBtn,
@@ -85,62 +97,54 @@ export class FilesView {
       this.uploadInput,
     );
 
-    const wrap = document.createElement('div');
-    wrap.className = 'file-table-wrap';
-    const table = document.createElement('table');
-    table.className = 'file-table';
-    const thead = document.createElement('thead');
-    const headerRow = document.createElement('tr');
-    for (const label of ['Name', 'Kind', 'Size', 'Modified', 'Actions']) {
-      const th = document.createElement('th');
-      th.textContent = label;
-      headerRow.appendChild(th);
-    }
-    thead.appendChild(headerRow);
-    this.tbody = document.createElement('tbody');
-    table.append(thead, this.tbody);
-    wrap.appendChild(table);
+    this.tbody = el('tbody');
+    const wrap = el(
+      'div',
+      { className: 'file-table-wrap' },
+      el(
+        'table',
+        { className: 'file-table' },
+        el(
+          'thead',
+          null,
+          el(
+            'tr',
+            null,
+            ...['Name', 'Kind', 'Size', 'Modified', 'Actions'].map((label) =>
+              el('th', { text: label }),
+            ),
+          ),
+        ),
+        this.tbody,
+      ),
+    );
 
-    // Editor modal
-    this.modalBackdrop = document.createElement('div');
-    this.modalBackdrop.className = 'modal-backdrop hidden';
-    const modal = document.createElement('div');
-    modal.className = 'modal';
-
-    const modalHeader = document.createElement('div');
-    modalHeader.className = 'toolbar';
-    this.modalPathInput = document.createElement('input');
-    this.modalPathInput.className = 'input grow';
-    this.modalSaveBtn = document.createElement('button');
-    this.modalSaveBtn.type = 'button';
-    this.modalSaveBtn.className = 'btn primary';
-    this.modalSaveBtn.textContent = 'Save';
-    const modalCloseBtn = document.createElement('button');
-    modalCloseBtn.type = 'button';
-    modalCloseBtn.className = 'btn';
-    modalCloseBtn.textContent = 'Close';
-    modalHeader.append(this.modalPathInput, this.modalSaveBtn, modalCloseBtn);
-
-    this.modalTextarea = document.createElement('textarea');
-    this.modalTextarea.className = 'editor-textarea';
-    modal.append(modalHeader, this.modalTextarea);
-    this.modalBackdrop.appendChild(modal);
+    this.modalPathInput = el('input', { className: 'input grow' });
+    this.modalSaveBtn = el('button', {
+      type: 'button',
+      className: 'btn primary',
+      text: 'Save',
+      on: { click: () => void this.saveModal() },
+    });
+    const modalCloseBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Close',
+      on: { click: () => this.modalBackdrop.classList.add('hidden') },
+    });
+    this.modalTextarea = el('textarea', { className: 'editor-textarea' });
+    this.modalBackdrop = el(
+      'div',
+      { className: 'modal-backdrop hidden' },
+      el(
+        'div',
+        { className: 'modal' },
+        el('div', { className: 'toolbar' }, this.modalPathInput, this.modalSaveBtn, modalCloseBtn),
+        this.modalTextarea,
+      ),
+    );
 
     container.append(toolbar, wrap, this.modalBackdrop);
-
-    this.upBtn.addEventListener('click', () => void this.navigate(parentPosixPath(this.currentPath)));
-    this.goBtn.addEventListener('click', () => void this.navigate(this.pathInput.value.trim()));
-    this.refreshBtn.addEventListener('click', () => void this.navigate(this.currentPath));
-    this.pathInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') void this.navigate(this.pathInput.value.trim());
-    });
-    this.newFileBtn.addEventListener('click', () => {
-      this.openModal(joinPosixPath(this.currentPath, 'untitled.txt'), '', true);
-    });
-    this.uploadBtn.addEventListener('click', () => this.uploadInput.click());
-    this.uploadInput.addEventListener('change', () => void this.handleUpload());
-    modalCloseBtn.addEventListener('click', () => this.modalBackdrop.classList.add('hidden'));
-    this.modalSaveBtn.addEventListener('click', () => void this.saveModal());
   }
 
   setDevice(device: DeviceSummary | null): void {
@@ -176,13 +180,7 @@ export class FilesView {
   }
 
   private renderEmptyMessage(message: string): void {
-    this.tbody.replaceChildren();
-    const tr = document.createElement('tr');
-    const td = document.createElement('td');
-    td.colSpan = 5;
-    td.textContent = message;
-    tr.appendChild(td);
-    this.tbody.appendChild(tr);
+    this.tbody.replaceChildren(el('tr', null, el('td', { colSpan: 5, text: message })));
   }
 
   async navigate(remotePath: string): Promise<void> {
@@ -205,53 +203,57 @@ export class FilesView {
     }
 
     const canWrite = this.device.allowedOps.includes('files-write');
+    const hostname = this.device.hostname;
     this.tbody.replaceChildren();
 
     for (const entry of entries) {
-      const tr = document.createElement('tr');
+      const nameCell =
+        entry.kind === 'dir'
+          ? el(
+              'td',
+              null,
+              el('button', {
+                type: 'button',
+                className: 'link-btn',
+                text: `${entry.name}/`,
+                on: { click: () => void this.navigate(entry.path) },
+              }),
+            )
+          : el('td', { text: entry.name });
 
-      const nameTd = document.createElement('td');
-      if (entry.kind === 'dir') {
-        const dirBtn = document.createElement('button');
-        dirBtn.type = 'button';
-        dirBtn.className = 'link-btn';
-        dirBtn.textContent = `${entry.name}/`;
-        dirBtn.addEventListener('click', () => void this.navigate(entry.path));
-        nameTd.appendChild(dirBtn);
-      } else {
-        nameTd.textContent = entry.name;
-      }
-
-      const kindTd = document.createElement('td');
-      kindTd.textContent = entry.kind;
-
-      const sizeTd = document.createElement('td');
-      sizeTd.textContent = entry.kind === 'dir' ? '—' : formatBytes(entry.size);
-
-      const mtimeTd = document.createElement('td');
-      mtimeTd.textContent = new Date(entry.mtimeMs).toLocaleString();
-
-      const actionsTd = document.createElement('td');
+      const actionsCell = el('td');
       if (entry.kind === 'file') {
-        const editBtn = document.createElement('button');
-        editBtn.type = 'button';
-        editBtn.className = 'btn small';
-        editBtn.textContent = canWrite ? 'Edit' : 'View';
-        editBtn.addEventListener('click', () => void this.openFileEditor(entry.path, canWrite));
-
-        const dlLink = document.createElement('a');
-        dlLink.className = 'btn small';
-        dlLink.href = downloadFileUrl(this.device.hostname, entry.path);
-        dlLink.download = entry.name;
-        dlLink.textContent = 'Download';
+        const dlLink = el('a', {
+          className: 'btn small',
+          href: downloadFileUrl(hostname, entry.path),
+          download: entry.name,
+          text: 'Download',
+        });
         dlLink.style.marginLeft = '6px';
         dlLink.style.textDecoration = 'none';
 
-        actionsTd.append(editBtn, dlLink);
+        actionsCell.append(
+          el('button', {
+            type: 'button',
+            className: 'btn small',
+            text: canWrite ? 'Edit' : 'View',
+            on: { click: () => void this.openFileEditor(entry.path, canWrite) },
+          }),
+          dlLink,
+        );
       }
 
-      tr.append(nameTd, kindTd, sizeTd, mtimeTd, actionsTd);
-      this.tbody.appendChild(tr);
+      this.tbody.append(
+        el(
+          'tr',
+          null,
+          nameCell,
+          el('td', { text: entry.kind }),
+          el('td', { text: entry.kind === 'dir' ? '—' : formatBytes(entry.size) }),
+          el('td', { text: new Date(entry.mtimeMs).toLocaleString() }),
+          actionsCell,
+        ),
+      );
     }
   }
 

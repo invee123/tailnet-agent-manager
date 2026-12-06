@@ -199,24 +199,32 @@ export function serializeDevicesInventoryYaml(inventory: DevicesInventory): stri
   });
 }
 
-function parseValidatedOps(rawValue: unknown, fieldName: string): DeviceOp[] {
+export function parseValidatedOps(
+  rawValue: unknown,
+  fieldName: string,
+  errorCode = 'INVALID_DEVICE_INPUT',
+): DeviceOp[] {
   if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
-    throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} must be an array of strings`, 400);
+    throw new SecurityError(errorCode, `${fieldName} must be an array of strings`, 400);
   }
   const seen = new Set<DeviceOp>();
   for (const rawOp of rawValue) {
     const op = rawOp.trim();
     if (!(ALL_DEVICE_OPS as readonly string[]).includes(op)) {
-      throw new SecurityError('INVALID_DEVICE_INPUT', `Unknown operation "${op}" in ${fieldName}`, 400);
+      throw new SecurityError(errorCode, `Unknown operation "${op}" in ${fieldName}`, 400);
     }
     seen.add(op as DeviceOp);
   }
   return Array.from(seen);
 }
 
-function parseValidatedRoots(rawValue: unknown, fieldName: string): string[] {
+export function parseValidatedRoots(
+  rawValue: unknown,
+  fieldName: string,
+  errorCode = 'INVALID_DEVICE_INPUT',
+): string[] {
   if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
-    throw new SecurityError('INVALID_DEVICE_INPUT', `${fieldName} must be an array of path strings`, 400);
+    throw new SecurityError(errorCode, `${fieldName} must be an array of path strings`, 400);
   }
   const seen = new Set<string>();
   for (const rawRoot of rawValue) {
@@ -225,6 +233,40 @@ function parseValidatedRoots(rawValue: unknown, fieldName: string): string[] {
     seen.add(validateRemotePath(trimmed));
   }
   return Array.from(seen);
+}
+
+export function parseValidatedPort(
+  value: unknown,
+  fallback: number,
+  errorCode = 'INVALID_DEVICE_INPUT',
+): number {
+  if (value === undefined) return fallback;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 65535) {
+    throw new SecurityError(
+      errorCode,
+      'sshPort must be an integer between 1 and 65535',
+      400,
+    );
+  }
+  return value;
+}
+
+export function parseOptionalBoundedString(
+  value: unknown,
+  fieldName: string,
+  maxLen: number,
+  errorCode = 'INVALID_DEVICE_INPUT',
+): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string') {
+    throw new SecurityError(errorCode, `${fieldName} must be a string`, 400);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length > maxLen) {
+    throw new SecurityError(errorCode, `${fieldName} must be <= ${maxLen} characters`, 400);
+  }
+  return trimmed;
 }
 
 export function parseValidatedTags(rawValue: unknown, fieldName = 'tags'): string[] {
@@ -282,36 +324,8 @@ export function validateRemoteDeviceInput(
   }
   const sshUser = validateSshUsername(raw.sshUser);
 
-  let sshPort = defaultSshPort;
-  if (raw.sshPort !== undefined) {
-    if (
-      typeof raw.sshPort !== 'number' ||
-      !Number.isInteger(raw.sshPort) ||
-      raw.sshPort < 1 ||
-      raw.sshPort > 65535
-    ) {
-      throw new SecurityError(
-        'INVALID_DEVICE_INPUT',
-        'sshPort must be an integer between 1 and 65535',
-        400,
-      );
-    }
-    sshPort = raw.sshPort;
-  }
-
-  let displayName = hostname;
-  if (raw.displayName !== undefined) {
-    if (typeof raw.displayName !== 'string') {
-      throw new SecurityError('INVALID_DEVICE_INPUT', 'displayName must be a string', 400);
-    }
-    const trimmedName = raw.displayName.trim();
-    if (trimmedName.length > 100) {
-      throw new SecurityError('INVALID_DEVICE_INPUT', 'displayName must be <= 100 characters', 400);
-    }
-    if (trimmedName.length > 0) {
-      displayName = trimmedName;
-    }
-  }
+  const sshPort = parseValidatedPort(raw.sshPort, defaultSshPort);
+  const displayName = parseOptionalBoundedString(raw.displayName, 'displayName', 100) ?? hostname;
 
   const allowedOps = parseValidatedOps(raw.allowedOps ?? [], 'allowedOps');
   const allowedRoots = parseValidatedRoots(raw.allowedRoots ?? [], 'allowedRoots');

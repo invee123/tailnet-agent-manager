@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
@@ -14,6 +11,7 @@ import { loadBackendEnv } from '../src/config/env.js';
 import { InventoryStore } from '../src/config/inventory-store.js';
 import { RegistrationStore } from '../src/config/registration-store.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
+import { closeHttp, dispatchHttp, listenHttp } from './test-helpers.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TMP_DIR = path.join(REPO_ROOT, '.test-tmp', 'device-intake-test');
@@ -36,33 +34,7 @@ devices:
     allowedRoots: ["~/Projects"]
 `;
 
-function listenHttp(server: http.Server): Promise<AddressInfo> {
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Unexpected server address'));
-        return;
-      }
-      resolve(addr);
-    });
-  });
-}
-
-function closeHttp(server: http.Server): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!server.listening) {
-      resolve();
-      return;
-    }
-    server.closeAllConnections?.();
-    server.close((err) => (err ? reject(err) : resolve()));
-  });
-}
-
-async function dispatchThroughHttpServer(
+function dispatchThroughHttpServer(
   httpServer: http.Server,
   opts: {
     method: string;
@@ -72,51 +44,8 @@ async function dispatchThroughHttpServer(
     body?: unknown;
     headers?: Record<string, string>;
   },
-): Promise<{ statusCode: number; json: Record<string, unknown> }> {
-  const payload = opts.body === undefined ? '' : JSON.stringify(opts.body);
-  const req = Readable.from(payload ? [Buffer.from(payload, 'utf8')] : []) as unknown as http.IncomingMessage;
-  req.method = opts.method;
-  req.url = opts.url;
-  req.headers = {
-    host: '100.64.0.1:8420',
-    ...(payload ? { 'content-type': 'application/json' } : {}),
-    ...(opts.headers ?? {}),
-  };
-  (req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
-    remoteAddress: opts.remoteAddress,
-    remotePort: opts.remotePort,
-  };
-
-  return new Promise((resolve) => {
-    const resEmitter = new EventEmitter();
-    const chunks: Buffer[] = [];
-    let statusCode = 200;
-
-    const fakeRes = Object.assign(resEmitter, {
-      statusCode: 200,
-      writeHead(code: number) {
-        statusCode = code;
-        return this;
-      },
-      write(chunk: Buffer | string) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        return true;
-      },
-      end(chunk?: Buffer | string) {
-        if (chunk !== undefined) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        }
-        const text = Buffer.concat(chunks).toString('utf8');
-        resolve({
-          statusCode,
-          json: text ? (JSON.parse(text) as Record<string, unknown>) : {},
-        });
-        return this;
-      },
-    }) as unknown as http.ServerResponse;
-
-    httpServer.emit('request', req, fakeRes);
-  });
+) {
+  return dispatchHttp(httpServer, { ...opts, defaultHost: '100.64.0.1:8420' });
 }
 
 describe('remote device intake, persistence, peer discovery, and WhoIs enrollment', () => {

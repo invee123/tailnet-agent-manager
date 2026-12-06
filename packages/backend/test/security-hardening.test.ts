@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
-import { EventEmitter } from 'node:events';
 import fs from 'node:fs/promises';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { Readable } from 'node:stream';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
@@ -27,92 +24,10 @@ import {
   resolveSafeSftpWritePath,
   verifyHostKeySha256,
 } from '../src/ssh/ssh2-transport.js';
+import { closeHttp, dispatchHttp, listenHttp } from './test-helpers.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TMP_DIR = path.join(REPO_ROOT, '.test-tmp', 'security-hardening-test');
-
-function listenHttp(server: http.Server): Promise<AddressInfo> {
-  return new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      server.off('error', reject);
-      const addr = server.address();
-      if (!addr || typeof addr === 'string') {
-        reject(new Error('Unexpected server address'));
-        return;
-      }
-      resolve(addr);
-    });
-  });
-}
-
-function closeHttp(server: http.Server): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (!server.listening) {
-      resolve();
-      return;
-    }
-    server.closeAllConnections?.();
-    server.close((err) => (err ? reject(err) : resolve()));
-  });
-}
-
-async function dispatchHttp(
-  httpServer: http.Server,
-  opts: {
-    method: string;
-    url: string;
-    remoteAddress: string;
-    remotePort: number;
-    headers?: Record<string, string>;
-    body?: string;
-  },
-): Promise<{ statusCode: number; headers: Record<string, string>; json: Record<string, unknown> }> {
-  const req = Readable.from(
-    opts.body !== undefined ? [Buffer.from(opts.body, 'utf8')] : [],
-  ) as unknown as http.IncomingMessage;
-  req.method = opts.method;
-  req.url = opts.url;
-  req.headers = opts.headers ?? {};
-  (req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
-    remoteAddress: opts.remoteAddress,
-    remotePort: opts.remotePort,
-  };
-
-  return new Promise((resolve) => {
-    const resEmitter = new EventEmitter();
-    const chunks: Buffer[] = [];
-    let statusCode = 200;
-    let respHeaders: Record<string, string> = {};
-
-    const fakeRes = Object.assign(resEmitter, {
-      statusCode: 200,
-      writeHead(code: number, hdrs: Record<string, string> = {}) {
-        statusCode = code;
-        respHeaders = hdrs;
-        return this;
-      },
-      write(chunk: Buffer | string) {
-        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        return true;
-      },
-      end(chunk?: Buffer | string) {
-        if (chunk !== undefined) {
-          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
-        }
-        const text = Buffer.concat(chunks).toString('utf8');
-        resolve({
-          statusCode,
-          headers: respHeaders,
-          json: text ? (JSON.parse(text) as Record<string, unknown>) : {},
-        });
-        return this;
-      },
-    }) as unknown as http.ServerResponse;
-
-    httpServer.emit('request', req, fakeRes);
-  });
-}
 
 describe('1.0 security hardening regressions', () => {
   let server: RunningBackendServer;

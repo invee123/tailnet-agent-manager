@@ -1,14 +1,10 @@
-import crypto from 'node:crypto';
-import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
-import path from 'node:path';
-import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
+import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
 import {
   buildSafePosixCommand,
   type DeviceSummary,
   type ExecResult,
   type FileEntry,
-  type FileEntryKind,
   isTailscaleIp,
   quotePosixArg,
   SecurityError,
@@ -19,16 +15,31 @@ import {
 } from '@tailnet-console/shared';
 import type { TailscaleLocalApiClient } from '../auth/localapi-client.js';
 import type { HostKeyCheckingMode } from '../config/env.js';
+import { sftpListFiles, sftpReadFile, sftpWriteFile } from './sftp-ops.js';
+import {
+  defaultResolveTailscaleHostIp,
+  extractPeerSshHostKeys,
+  verifyHostKeySha256,
+} from './ssh-hostkey.js';
 import type {
   PtyChannel,
   ReadFileBytesResult,
   SshTransport,
   WriteFileBytesResult,
 } from './transport.js';
+import {
+  appendBounded,
+  isTmuxNoServerError,
+  isTmuxNoSessionError,
+  parseTmuxSessionList,
+  TMUX_LIST_FORMAT,
+} from './transport-utils.js';
 
-const MAX_EXEC_OUTPUT_BYTES = 1024 * 1024;
-const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_WRITE_FILE_BYTES = 25 * 1024 * 1024;
+export { extractPeerSshHostKeys, verifyHostKeySha256 } from './ssh-hostkey.js';
+export { resolveSafeSftpWritePath, type SftpPathOps } from './sftp-ops.js';
+
+const DEFAULT_POOL_IDLE_TTL_MS = 45_000;
+const HOST_KEY_CACHE_TTL_MS = 15_000;
 const REMOTE_TMUX_PATH_PREFIX = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; export PATH; ';
 
 export interface Ssh2TransportOptions {
@@ -37,202 +48,28 @@ export interface Ssh2TransportOptions {
   privateKeyPath?: string;
   localApiClient?: TailscaleLocalApiClient;
   resolveHostIp?: (hostname: string) => Promise<string>;
+  idleTtlMs?: number;
 }
 
-interface SftpStatLike {
-  isDirectory(): boolean;
-  isSymbolicLink(): boolean;
-  isFile?: () => boolean;
+interface PooledConnection {
+  key: string;
+  conn?: Client;
+  connecting?: Promise<Client>;
+  activeCount: number;
+  idleTimer?: ReturnType<typeof setTimeout>;
+  closed: boolean;
 }
 
-export interface SftpPathOps {
-  lstat(targetPath: string): Promise<SftpStatLike>;
-  realpath(targetPath: string): Promise<string>;
-}
-
-function isSftpNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== 'object') return false;
-  const errno = err as { code?: unknown; errno?: unknown };
-  // ssh2 SFTP SSH_FX_NO_SUCH_FILE is code 2; Node fs uses 'ENOENT'.
-  return errno.code === 'ENOENT' || errno.code === 2 || errno.errno === 2;
-}
-
-/**
- * Verifies an SFTP write target does not traverse a dangling or outside-root symlink.
- */
-export async function resolveSafeSftpWritePath(
-  sftpOps: SftpPathOps,
-  targetPath: string,
-  allowedRoots: readonly string[],
-): Promise<string> {
-  try {
-    const st = await sftpOps.lstat(targetPath);
-    if (st.isDirectory()) {
-      throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${targetPath}`, 400);
-    }
-    if (st.isSymbolicLink()) {
-      let realTarget: string;
-      try {
-        realTarget = await sftpOps.realpath(targetPath);
-      } catch {
-        throw new SecurityError(
-          'PATH_OUTSIDE_ROOT',
-          `Refusing to write through dangling symlink: ${targetPath}`,
-          403,
-        );
-      }
-      const checked = validateRemotePath(realTarget, allowedRoots);
-      const targetStat = await sftpOps.lstat(checked);
-      if (targetStat.isDirectory()) {
-        throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${checked}`, 400);
-      }
-      if (targetStat.isSymbolicLink() || (targetStat.isFile && !targetStat.isFile())) {
-        throw new SecurityError(
-          'PATH_NOT_REGULAR_FILE',
-          `Refusing to write non-regular file: ${checked}`,
-          400,
-        );
-      }
-      return checked;
-    }
-    if (st.isFile && !st.isFile()) {
-      throw new SecurityError(
-        'PATH_NOT_REGULAR_FILE',
-        `Refusing to write non-regular file: ${targetPath}`,
-        400,
-      );
-    }
-    return targetPath;
-  } catch (err) {
-    if (err instanceof SecurityError) throw err;
-    if (isSftpNotFoundError(err)) {
-      return targetPath;
-    }
-    throw err;
-  }
-}
-
-/**
- * Extracts Tailscale SSH_HostKeys for a normalized MagicDNS hostname from /localapi/v0/status JSON.
- */
-export function extractPeerSshHostKeys(statusJson: unknown, hostname: string): string[] {
-  if (!statusJson || typeof statusJson !== 'object') return [];
-  const target = validateMagicDnsHostname(hostname);
-  const status = statusJson as {
-    Self?: { DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown };
-    Peer?: Record<string, { DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown }>;
-  };
-
-  const candidates: Array<{ DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown }> = [];
-  if (status.Self) candidates.push(status.Self);
-  if (status.Peer && typeof status.Peer === 'object') {
-    candidates.push(...Object.values(status.Peer));
-  }
-
-  for (const node of candidates) {
-    if (typeof node.DNSName !== 'string') continue;
-    let nodeHost: string;
-    try {
-      nodeHost = validateMagicDnsHostname(node.DNSName);
-    } catch {
-      continue;
-    }
-    if (nodeHost !== target) continue;
-    // LocalAPI JSON tag is `sshHostKeys` (Go field SSH_HostKeys). Accept both.
-    const rawKeys = Array.isArray(node.sshHostKeys)
-      ? node.sshHostKeys
-      : Array.isArray(node.SSH_HostKeys)
-        ? node.SSH_HostKeys
-        : undefined;
-    if (!rawKeys) return [];
-    return rawKeys.filter((k): k is string => typeof k === 'string' && k.trim().length > 0);
-  }
-  return [];
-}
-
-/**
- * Verifies a SHA-256 hex host key digest provided by ssh2 against OpenSSH public key lines.
- */
-export function verifyHostKeySha256(
-  hashedKeyHex: string,
-  openSshHostKeys: readonly string[],
-): boolean {
-  const normalizedHex = hashedKeyHex.trim().toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(normalizedHex)) {
-    return false;
-  }
-  const presentedBuf = Buffer.from(normalizedHex, 'hex');
-
-  for (const line of openSshHostKeys) {
-    const parts = line.trim().split(/\s+/);
-    const keyBase64 = parts[1];
-    if (!keyBase64) continue;
-    let blob: Buffer;
-    try {
-      blob = Buffer.from(keyBase64, 'base64');
-    } catch {
-      continue;
-    }
-    if (blob.length === 0) continue;
-    const expectedDigest = crypto.createHash('sha256').update(blob).digest();
-    if (
-      expectedDigest.length === presentedBuf.length &&
-      crypto.timingSafeEqual(expectedDigest, presentedBuf)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function defaultResolveTailscaleHostIp(hostname: string): Promise<string> {
-  const results = await dns.lookup(hostname, { all: true });
-  const tailscaleAddrs = results.map((r) => r.address).filter((ip) => isTailscaleIp(ip));
-  const ipv4 = tailscaleAddrs.find((ip) => !ip.includes(':'));
-  const chosen = ipv4 ?? tailscaleAddrs[0];
-  if (!chosen) {
-    throw new SecurityError(
-      'SSH_NON_TAILNET_TARGET',
-      `Refusing SSH connection to non-Tailscale IP for "${hostname}"`,
-      403,
-    );
-  }
-  return chosen;
-}
-
-function classifyMode(mode: number): FileEntryKind {
-  const fileType = mode & 0o170000;
-  if (fileType === 0o040000) return 'dir';
-  if (fileType === 0o100000) return 'file';
-  if (fileType === 0o120000) return 'symlink';
-  return 'other';
-}
-
-function formatModeOctal(mode: number): string {
-  return (mode & 0o7777).toString(8).padStart(4, '0');
-}
-
-function appendBounded(
-  chunks: Buffer[],
-  total: { bytes: number },
-  chunk: Buffer,
-): boolean {
-  if (total.bytes >= MAX_EXEC_OUTPUT_BYTES) {
-    return true;
-  }
-  const remaining = MAX_EXEC_OUTPUT_BYTES - total.bytes;
-  if (chunk.length > remaining) {
-    chunks.push(chunk.subarray(0, remaining));
-    total.bytes += remaining;
-    return true;
-  }
-  chunks.push(chunk);
-  total.bytes += chunk.length;
-  return false;
+interface CachedHostKeys {
+  keys: string[];
+  expiresAt: number;
 }
 
 export class Ssh2Transport implements SshTransport {
   private cachedPrivateKey?: Buffer;
+  private readonly pool = new Map<string, PooledConnection>();
+  private readonly hostKeyCache = new Map<string, CachedHostKeys>();
+  private closed = false;
 
   constructor(private readonly options: Ssh2TransportOptions) {}
 
@@ -242,6 +79,32 @@ export class Ssh2Transport implements SshTransport {
       this.cachedPrivateKey = await fs.readFile(this.options.privateKeyPath);
     }
     return this.cachedPrivateKey;
+  }
+
+  private async getPeerHostKeys(hostname: string): Promise<string[]> {
+    const cached = this.hostKeyCache.get(hostname);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.keys;
+    }
+    if (!this.options.localApiClient) {
+      throw new SecurityError(
+        'HOST_KEY_LOCALAPI_REQUIRED',
+        'SSH_HOST_KEY_CHECKING=strict requires Tailscale LocalAPI access',
+        503,
+      );
+    }
+    const status = await this.options.localApiClient.queryJson<unknown>('/localapi/v0/status');
+    const keys = extractPeerSshHostKeys(status, hostname);
+    if (keys.length === 0) {
+      this.hostKeyCache.delete(hostname);
+      throw new SecurityError(
+        'HOST_KEY_NOT_FOUND',
+        `No Tailscale SSH_HostKeys found for "${hostname}"`,
+        503,
+      );
+    }
+    this.hostKeyCache.set(hostname, { keys, expiresAt: Date.now() + HOST_KEY_CACHE_TTL_MS });
+    return keys;
   }
 
   private async connect(device: DeviceSummary): Promise<Client> {
@@ -268,22 +131,7 @@ export class Ssh2Transport implements SshTransport {
 
     let peerHostKeys: string[] | undefined;
     if (this.options.hostKeyChecking === 'strict') {
-      if (!this.options.localApiClient) {
-        throw new SecurityError(
-          'HOST_KEY_LOCALAPI_REQUIRED',
-          'SSH_HOST_KEY_CHECKING=strict requires Tailscale LocalAPI access',
-          503,
-        );
-      }
-      const status = await this.options.localApiClient.queryJson<unknown>('/localapi/v0/status');
-      peerHostKeys = extractPeerSshHostKeys(status, hostname);
-      if (peerHostKeys.length === 0) {
-        throw new SecurityError(
-          'HOST_KEY_NOT_FOUND',
-          `No Tailscale SSH_HostKeys found for "${hostname}"`,
-          503,
-        );
-      }
+      peerHostKeys = await this.getPeerHostKeys(hostname);
     }
 
     const privateKey = await this.getPrivateKey();
@@ -324,6 +172,7 @@ export class Ssh2Transport implements SshTransport {
       // STUB: Tailscale SSH "check" mode emits keyboard-interactive or banner auth URLs.
       // TODO: Forward check-mode URLs to the browser UI / MCP tool response when present.
       conn.once('error', (err) => {
+        this.hostKeyCache.delete(hostname);
         if (!settled) {
           settled = true;
           conn.end();
@@ -333,6 +182,98 @@ export class Ssh2Transport implements SshTransport {
 
       conn.connect(config);
     });
+  }
+
+  private evictPooled(entry: PooledConnection): void {
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
+    entry.closed = true;
+    if (this.pool.get(entry.key) === entry) {
+      this.pool.delete(entry.key);
+    }
+    entry.conn?.end();
+  }
+
+  private async withPooledConnection<T>(
+    device: DeviceSummary,
+    fn: (conn: Client) => Promise<T>,
+  ): Promise<T> {
+    const idleTtlMs = this.options.idleTtlMs ?? DEFAULT_POOL_IDLE_TTL_MS;
+    if (this.closed || idleTtlMs <= 0) {
+      const conn = await this.connect(device);
+      try {
+        return await fn(conn);
+      } finally {
+        conn.end();
+      }
+    }
+
+    const hostname = validateMagicDnsHostname(device.hostname);
+    const sshUser = device.sshUser?.trim() ?? '';
+    const sshPort = device.sshPort ?? 22;
+    const key = `${hostname}\0${sshUser}\0${sshPort}`;
+
+    let entry = this.pool.get(key);
+    if (!entry || entry.closed) {
+      const created: PooledConnection = { key, activeCount: 0, closed: false };
+      this.pool.set(key, created);
+      created.connecting = this.connect(device)
+        .then((conn) => {
+          if (created.closed || this.closed) {
+            conn.end();
+            throw new SecurityError('TRANSPORT_CLOSED', 'SSH transport closed', 503);
+          }
+          created.conn = conn;
+          created.connecting = undefined;
+          const drop = () => this.evictPooled(created);
+          conn.once('close', drop);
+          conn.once('end', drop);
+          conn.once('error', drop);
+          return conn;
+        })
+        .catch((err) => {
+          this.evictPooled(created);
+          throw err;
+        });
+      entry = created;
+    }
+
+    if (entry.idleTimer) {
+      clearTimeout(entry.idleTimer);
+      entry.idleTimer = undefined;
+    }
+    entry.activeCount += 1;
+
+    try {
+      const conn = entry.conn ?? (await entry.connecting);
+      if (!conn || entry.closed) {
+        throw new SecurityError('SSH_CONNECTION_CLOSED', 'Pooled SSH connection closed', 503);
+      }
+      return await fn(conn);
+    } catch (err) {
+      this.evictPooled(entry);
+      throw err;
+    } finally {
+      entry.activeCount = Math.max(0, entry.activeCount - 1);
+      if (entry.activeCount === 0 && !entry.closed && !this.closed) {
+        entry.idleTimer = setTimeout(() => {
+          if (entry.activeCount === 0) {
+            this.evictPooled(entry);
+          }
+        }, idleTtlMs);
+        entry.idleTimer.unref();
+      }
+    }
+  }
+
+  close(): void {
+    this.closed = true;
+    this.hostKeyCache.clear();
+    for (const entry of Array.from(this.pool.values())) {
+      this.evictPooled(entry);
+    }
   }
 
   private execRawCommand(
@@ -396,43 +337,6 @@ export class Ssh2Transport implements SshTransport {
     });
   }
 
-  private openSftp(conn: Client): Promise<SFTPWrapper> {
-    return new Promise((resolve, reject) => {
-      conn.sftp((err, sftp) => {
-        if (err) reject(err);
-        else resolve(sftp);
-      });
-    });
-  }
-
-  private sftpLstat(sftp: SFTPWrapper, target: string): Promise<SftpStatLike> {
-    return new Promise((resolve, reject) => {
-      sftp.lstat(target, (err, stats) => {
-        if (err) reject(err);
-        else resolve(stats);
-      });
-    });
-  }
-
-  private sftpRealpath(sftp: SFTPWrapper, target: string): Promise<string> {
-    return new Promise((resolve, reject) => {
-      sftp.realpath(target, (err, absPath) => {
-        if (err) reject(err);
-        else resolve(absPath);
-      });
-    });
-  }
-
-  private async resolveAllowedRealpath(
-    sftp: SFTPWrapper,
-    device: DeviceSummary,
-    rawPath: string,
-  ): Promise<string> {
-    const validated = validateRemotePath(rawPath, device.allowedRoots);
-    const resolved = await this.sftpRealpath(sftp, validated);
-    return validateRemotePath(resolved, device.allowedRoots);
-  }
-
   async exec(
     device: DeviceSummary,
     argv: string[],
@@ -443,8 +347,7 @@ export class Ssh2Transport implements SshTransport {
       options.cwd !== undefined ? validateRemotePath(options.cwd, device.allowedRoots) : undefined;
     const command = buildSafePosixCommand(argv, validatedCwd);
 
-    const conn = await this.connect(device);
-    try {
+    return this.withPooledConnection(device, async (conn) => {
       const result = await this.execRawCommand(conn, command, options.timeoutMs);
       return {
         device: device.hostname,
@@ -456,192 +359,41 @@ export class Ssh2Transport implements SshTransport {
         durationMs: Date.now() - start,
         truncated: result.truncated,
       };
-    } finally {
-      conn.end();
-    }
+    });
   }
 
-  async listFiles(
-    device: DeviceSummary,
-    remotePath: string,
-  ): Promise<{ path: string; entries: FileEntry[] }> {
-    const conn = await this.connect(device);
-    try {
-      const sftp = await this.openSftp(conn);
-      const resolvedDir = await this.resolveAllowedRealpath(sftp, device, remotePath);
-      const rawEntries = await new Promise<Array<{ filename: string; attrs: { size: number; mtime: number; mode: number } }>>(
-        (resolve, reject) => {
-          sftp.readdir(resolvedDir, (err, list) => {
-            if (err) reject(err);
-            else resolve(list);
-          });
-        },
-      );
-
-      const entries: FileEntry[] = rawEntries
-        .filter((item) => item.filename !== '.' && item.filename !== '..')
-        .map((item) => ({
-          name: item.filename,
-          path: path.posix.join(resolvedDir, item.filename),
-          kind: classifyMode(item.attrs.mode),
-          size: item.attrs.size,
-          mtimeMs: item.attrs.mtime * 1000,
-          mode: formatModeOctal(item.attrs.mode),
-        }))
-        .sort((a, b) => {
-          if (a.kind === 'dir' && b.kind !== 'dir') return -1;
-          if (a.kind !== 'dir' && b.kind === 'dir') return 1;
-          return a.name.localeCompare(b.name);
-        });
-
-      return { path: resolvedDir, entries };
-    } finally {
-      conn.end();
-    }
+  listFiles(device: DeviceSummary, remotePath: string): Promise<{ path: string; entries: FileEntry[] }> {
+    return this.withPooledConnection(device, (conn) => sftpListFiles(conn, device, remotePath));
   }
 
-  async readFile(device: DeviceSummary, remotePath: string): Promise<ReadFileBytesResult> {
-    const conn = await this.connect(device);
-    try {
-      const sftp = await this.openSftp(conn);
-      const resolvedFile = await this.resolveAllowedRealpath(sftp, device, remotePath);
-      const stats = await new Promise<SftpStatLike & { size: number; mtime: number }>((resolve, reject) => {
-        sftp.stat(resolvedFile, (err, st) => {
-          if (err) reject(err);
-          else resolve(st);
-        });
-      });
-
-      if (stats.isDirectory()) {
-        throw new SecurityError('PATH_IS_DIRECTORY', `Cannot read directory as file: ${resolvedFile}`, 400);
-      }
-      if (stats.isFile && !stats.isFile()) {
-        throw new SecurityError(
-          'PATH_NOT_REGULAR_FILE',
-          `Cannot read non-regular file: ${resolvedFile}`,
-          400,
-        );
-      }
-      if (stats.size > MAX_READ_FILE_BYTES) {
-        throw new SecurityError(
-          'FILE_TOO_LARGE',
-          `File "${resolvedFile}" exceeds ${MAX_READ_FILE_BYTES} bytes limit`,
-          413,
-        );
-      }
-
-      const bytes = await new Promise<Buffer>((resolve, reject) => {
-        const chunks: Buffer[] = [];
-        let total = 0;
-        const stream = sftp.createReadStream(resolvedFile);
-        stream.on('data', (chunk: Buffer) => {
-          total += chunk.length;
-          if (total > MAX_READ_FILE_BYTES) {
-            stream.destroy(new SecurityError('FILE_TOO_LARGE', 'File read exceeded size limit', 413));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        stream.once('error', reject);
-        stream.once('end', () => resolve(Buffer.concat(chunks)));
-      });
-
-      return {
-        path: resolvedFile,
-        bytes,
-        mtimeMs: stats.mtime * 1000,
-      };
-    } finally {
-      conn.end();
-    }
+  readFile(device: DeviceSummary, remotePath: string): Promise<ReadFileBytesResult> {
+    return this.withPooledConnection(device, (conn) => sftpReadFile(conn, device, remotePath));
   }
 
-  async writeFile(
+  writeFile(
     device: DeviceSummary,
     remotePath: string,
     data: Buffer,
   ): Promise<WriteFileBytesResult> {
-    if (data.length > MAX_WRITE_FILE_BYTES) {
-      throw new SecurityError(
-        'FILE_TOO_LARGE',
-        `Upload exceeds ${MAX_WRITE_FILE_BYTES} bytes limit`,
-        413,
-      );
-    }
-
-    const validated = validateRemotePath(remotePath, device.allowedRoots);
-    const parentDir = path.posix.dirname(validated);
-    const baseName = path.posix.basename(validated);
-    if (!baseName || baseName === '.' || baseName === '..') {
-      throw new SecurityError('INVALID_FILE_TARGET', `Invalid target file path: ${validated}`, 400);
-    }
-
-    const conn = await this.connect(device);
-    try {
-      const sftp = await this.openSftp(conn);
-      const resolvedParent = await this.resolveAllowedRealpath(sftp, device, parentDir);
-      const targetPath = path.posix.join(resolvedParent, baseName);
-
-      const finalTargetPath = await resolveSafeSftpWritePath(
-        {
-          lstat: (p) => this.sftpLstat(sftp, p),
-          realpath: (p) => this.sftpRealpath(sftp, p),
-        },
-        targetPath,
-        device.allowedRoots,
-      );
-
-      await new Promise<void>((resolve, reject) => {
-        const stream = sftp.createWriteStream(finalTargetPath, { flags: 'w', mode: 0o644 });
-        stream.once('error', reject);
-        stream.once('finish', () => resolve());
-        stream.end(data);
-      });
-
-      return { path: finalTargetPath, bytesWritten: data.length };
-    } finally {
-      conn.end();
-    }
+    return this.withPooledConnection(device, (conn) =>
+      sftpWriteFile(conn, device, remotePath, data),
+    );
   }
 
   async listSessions(device: DeviceSummary): Promise<TmuxSessionInfo[]> {
-    const conn = await this.connect(device);
-    try {
-      const cmd =
-        REMOTE_TMUX_PATH_PREFIX +
-        buildSafePosixCommand([
-          'tmux',
-          'list-sessions',
-          '-F',
-          '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}',
-        ]);
+    const cmd =
+      REMOTE_TMUX_PATH_PREFIX +
+      buildSafePosixCommand(['tmux', 'list-sessions', '-F', TMUX_LIST_FORMAT]);
+    return this.withPooledConnection(device, async (conn) => {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
       if (res.exitCode !== 0) {
-        if (/no server running|no sessions|can't find|error connecting to .*No such file or directory/i.test(res.stderr)) {
+        if (isTmuxNoServerError(res.stderr)) {
           return [];
         }
         throw new Error(res.stderr.trim() || `tmux list-sessions failed with exit ${res.exitCode}`);
       }
-
-      return res.stdout
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [name = '', windowsStr = '1', attachedStr = '0', createdEpochStr = '0'] = line.split('\t');
-          const createdSec = Number(createdEpochStr);
-          return {
-            name,
-            windows: Number.parseInt(windowsStr, 10) || 1,
-            attached: attachedStr !== '0',
-            createdAt: Number.isFinite(createdSec) && createdSec > 0
-              ? new Date(createdSec * 1000).toISOString()
-              : new Date(0).toISOString(),
-          };
-        });
-    } finally {
-      conn.end();
-    }
+      return parseTmuxSessionList(res.stdout);
+    });
   }
 
   async startSession(device: DeviceSummary, sessionName: string, cwd?: string): Promise<void> {
@@ -651,29 +403,24 @@ export class Ssh2Transport implements SshTransport {
       args.push('-c', validateRemotePath(cwd, device.allowedRoots));
     }
     const cmd = REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(args);
-    const conn = await this.connect(device);
-    try {
+    await this.withPooledConnection(device, async (conn) => {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
       if (res.exitCode !== 0) {
         throw new Error(res.stderr.trim() || `tmux new-session failed with exit ${res.exitCode}`);
       }
-    } finally {
-      conn.end();
-    }
+    });
   }
 
   async killSession(device: DeviceSummary, sessionName: string): Promise<void> {
     const validName = validateSessionName(sessionName);
-    const cmd = REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(['tmux', 'kill-session', '-t', validName]);
-    const conn = await this.connect(device);
-    try {
+    const cmd =
+      REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(['tmux', 'kill-session', '-t', validName]);
+    await this.withPooledConnection(device, async (conn) => {
       const res = await this.execRawCommand(conn, cmd, this.options.connectTimeoutMs);
-      if (res.exitCode !== 0 && !/can't find session|no server running|error connecting to .*No such file or directory/i.test(res.stderr)) {
+      if (res.exitCode !== 0 && !isTmuxNoSessionError(res.stderr)) {
         throw new Error(res.stderr.trim() || `tmux kill-session failed with exit ${res.exitCode}`);
       }
-    } finally {
-      conn.end();
-    }
+    });
   }
 
   async openSessionPty(

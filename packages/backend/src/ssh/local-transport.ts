@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { constants as fsConstants } from 'node:fs';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -7,7 +7,6 @@ import {
   type DeviceSummary,
   type ExecResult,
   type FileEntry,
-  type FileEntryKind,
   SecurityError,
   type TmuxSessionInfo,
   validateArgv,
@@ -15,13 +14,31 @@ import {
   validateSessionName,
 } from '@tailnet-console/shared';
 import { fsPathToLocalApiPath, localApiPathToFsPath } from '../platform/local-paths.js';
-import { buildLocalExecEnv, resolveTmuxBinary, spawnLocalPty } from './local-pty.js';
+import {
+  buildLocalExecEnv,
+  clearResolvedBinaryCache,
+  resolveTmuxBinary,
+  spawnLocalPty,
+} from './local-pty.js';
 import type {
   PtyChannel,
   ReadFileBytesResult,
   SshTransport,
   WriteFileBytesResult,
 } from './transport.js';
+import {
+  appendBounded,
+  assertWriteSizeLimit,
+  classifyMode,
+  formatModeOctal,
+  isTmuxNoServerError,
+  isTmuxNoSessionError,
+  MAX_READ_FILE_BYTES,
+  parseTmuxSessionList,
+  parseValidatedWriteTarget,
+  sortFileEntries,
+  TMUX_LIST_FORMAT,
+} from './transport-utils.js';
 
 function assertWritableRegularFile(
   st: { isFile(): boolean; nlink: number },
@@ -42,10 +59,6 @@ function assertWritableRegularFile(
     );
   }
 }
-
-const MAX_EXEC_OUTPUT_BYTES = 1024 * 1024;
-const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_WRITE_FILE_BYTES = 25 * 1024 * 1024;
 
 export interface LocalTransportOptions {
   defaultTimeoutMs?: number;
@@ -79,37 +92,6 @@ function localWriteFlags(): number {
   );
 }
 
-function classifyMode(mode: number): FileEntryKind {
-  const fileType = mode & 0o170000;
-  if (fileType === 0o040000) return 'dir';
-  if (fileType === 0o100000) return 'file';
-  if (fileType === 0o120000) return 'symlink';
-  return 'other';
-}
-
-function formatModeOctal(mode: number): string {
-  return (mode & 0o7777).toString(8).padStart(4, '0');
-}
-
-function appendBounded(
-  chunks: Buffer[],
-  total: { bytes: number },
-  chunk: Buffer,
-): boolean {
-  if (total.bytes >= MAX_EXEC_OUTPUT_BYTES) {
-    return true;
-  }
-  const remaining = MAX_EXEC_OUTPUT_BYTES - total.bytes;
-  if (chunk.length > remaining) {
-    chunks.push(chunk.subarray(0, remaining));
-    total.bytes += remaining;
-    return true;
-  }
-  chunks.push(chunk);
-  total.bytes += chunk.length;
-  return false;
-}
-
 function mapFsError(err: unknown, target: string, missingCode = 'FILE_NOT_FOUND'): SecurityError {
   if (err instanceof SecurityError) return err;
   const code = (err as NodeJS.ErrnoException | undefined)?.code;
@@ -129,25 +111,18 @@ function mapFsError(err: unknown, target: string, missingCode = 'FILE_NOT_FOUND'
   return new SecurityError('FILESYSTEM_ERROR', message, 500);
 }
 
-function runExecFile(
+function runSpawnedCommand(
   file: string,
   args: string[],
   options: { cwd?: string; timeoutMs: number; env: NodeJS.ProcessEnv },
 ): Promise<{ exitCode: number | null; signal: string | null; stdout: string; stderr: string; truncated: boolean }> {
   return new Promise((resolve, reject) => {
-    const child = execFile(
-      file,
-      args,
-      {
-        cwd: options.cwd,
-        env: options.env,
-        shell: false,
-        maxBuffer: MAX_EXEC_OUTPUT_BYTES * 2,
-      },
-      () => {
-        // Exit code / signal handled on 'close' with bounded buffers.
-      },
-    );
+    const child = spawn(file, args, {
+      cwd: options.cwd,
+      env: options.env,
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
 
     const stdoutChunks: Buffer[] = [];
     const stderrChunks: Buffer[] = [];
@@ -224,11 +199,11 @@ export class LocalTransport implements SshTransport {
     return resolved;
   }
 
-  private async resolveAllowedRealpath(
+  private async resolveAllowedRealpathWithRoots(
     device: DeviceSummary,
     rawPath: string,
     missingCode = 'FILE_NOT_FOUND',
-  ): Promise<string> {
+  ): Promise<{ resolvedPath: string; resolvedRoots: string[] }> {
     const validated = validateRemotePath(rawPath, device.allowedRoots);
     let realPath: string;
     try {
@@ -237,7 +212,34 @@ export class LocalTransport implements SshTransport {
       throw mapFsError(err, validated, missingCode);
     }
     const resolvedRoots = await this.resolveAllowedRoots(device);
-    return validateRemotePath(realPath, resolvedRoots);
+    return {
+      resolvedPath: validateRemotePath(realPath, resolvedRoots),
+      resolvedRoots,
+    };
+  }
+
+  private async resolveAllowedRealpath(
+    device: DeviceSummary,
+    rawPath: string,
+    missingCode = 'FILE_NOT_FOUND',
+  ): Promise<string> {
+    const { resolvedPath } = await this.resolveAllowedRealpathWithRoots(device, rawPath, missingCode);
+    return resolvedPath;
+  }
+
+  private async runTmux(args: string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+    const tmuxBin = await resolveTmuxBinary(this.options.tmuxBin);
+    try {
+      return await runSpawnedCommand(tmuxBin, args, {
+        timeoutMs: this.options.defaultTimeoutMs ?? 10_000,
+        env: buildLocalExecEnv(),
+      });
+    } catch (err) {
+      if (err instanceof SecurityError && err.code === 'EXEC_NOT_FOUND') {
+        clearResolvedBinaryCache();
+      }
+      throw err;
+    }
   }
 
   async exec(
@@ -270,7 +272,7 @@ export class LocalTransport implements SshTransport {
       fsCwd = os.homedir();
     }
 
-    const result = await runExecFile(exe, args, {
+    const result = await runSpawnedCommand(exe, args, {
       cwd: fsCwd,
       timeoutMs: options.timeoutMs,
       env: buildLocalExecEnv(),
@@ -304,30 +306,28 @@ export class LocalTransport implements SshTransport {
     }
 
     const dirents = await fs.readdir(toFs(resolvedDir), { withFileTypes: true });
-    const entries: FileEntry[] = [];
-    for (const entry of dirents) {
-      const fullPath = path.posix.join(resolvedDir, entry.name);
-      try {
-        const st = await fs.lstat(toFs(fullPath));
-        entries.push({
-          name: entry.name,
-          path: fullPath,
-          kind: classifyMode(st.mode),
-          size: st.size,
-          mtimeMs: st.mtimeMs,
-          mode: formatModeOctal(st.mode),
-        });
-      } catch {
-        // Ignore entries removed concurrently during directory listing.
-      }
-    }
+    const maybeEntries = await Promise.all(
+      dirents.map(async (entry): Promise<FileEntry | null> => {
+        const fullPath = path.posix.join(resolvedDir, entry.name);
+        try {
+          const st = await fs.lstat(toFs(fullPath));
+          return {
+            name: entry.name,
+            path: fullPath,
+            kind: classifyMode(st.mode),
+            size: st.size,
+            mtimeMs: st.mtimeMs,
+            mode: formatModeOctal(st.mode),
+          };
+        } catch {
+          return null;
+        }
+      }),
+    );
 
-    entries.sort((a, b) => {
-      if (a.kind === 'dir' && b.kind !== 'dir') return -1;
-      if (a.kind !== 'dir' && b.kind === 'dir') return 1;
-      return a.name.localeCompare(b.name);
-    });
-
+    const entries = sortFileEntries(
+      maybeEntries.filter((entry): entry is FileEntry => entry !== null),
+    );
     return { path: resolvedDir, entries };
   }
 
@@ -388,29 +388,20 @@ export class LocalTransport implements SshTransport {
     remotePath: string,
     data: Buffer,
   ): Promise<WriteFileBytesResult> {
-    if (data.length > MAX_WRITE_FILE_BYTES) {
-      throw new SecurityError(
-        'FILE_TOO_LARGE',
-        `Upload exceeds ${MAX_WRITE_FILE_BYTES} bytes limit`,
-        413,
-      );
-    }
+    assertWriteSizeLimit(data.length);
+    const { validated, parentDir, baseName } = parseValidatedWriteTarget(
+      remotePath,
+      device.allowedRoots,
+    );
 
-    const validated = validateRemotePath(remotePath, device.allowedRoots);
-    const parentDir = path.posix.dirname(validated);
-    const baseName = path.posix.basename(validated);
-    if (!baseName || baseName === '.' || baseName === '..') {
-      throw new SecurityError('INVALID_FILE_TARGET', `Invalid target file path: ${validated}`, 400);
-    }
-
-    const resolvedParent = await this.resolveAllowedRealpath(device, parentDir, 'PARENT_NOT_FOUND');
+    const { resolvedPath: resolvedParent, resolvedRoots } =
+      await this.resolveAllowedRealpathWithRoots(device, parentDir, 'PARENT_NOT_FOUND');
     const parentStats = await fs.stat(toFs(resolvedParent));
     if (!parentStats.isDirectory()) {
       throw new SecurityError('NOT_A_DIRECTORY', `Parent is not a directory: ${resolvedParent}`, 400);
     }
 
     const targetPath = path.posix.join(resolvedParent, baseName);
-    const resolvedRoots = await this.resolveAllowedRoots(device);
     let finalPath = targetPath;
 
     try {
@@ -456,44 +447,18 @@ export class LocalTransport implements SshTransport {
   }
 
   async listSessions(_device: DeviceSummary): Promise<TmuxSessionInfo[]> {
-    const tmuxBin = await resolveTmuxBinary(this.options.tmuxBin);
-    const res = await runExecFile(
-      tmuxBin,
-      ['list-sessions', '-F', '#{session_name}\t#{session_windows}\t#{session_attached}\t#{session_created}'],
-      {
-        timeoutMs: this.options.defaultTimeoutMs ?? 10_000,
-        env: buildLocalExecEnv(),
-      },
-    );
-
+    const res = await this.runTmux(['list-sessions', '-F', TMUX_LIST_FORMAT]);
     if (res.exitCode !== 0) {
-      if (/no server running|no sessions|can't find|No such file or directory/i.test(res.stderr)) {
+      if (isTmuxNoServerError(res.stderr)) {
         return [];
       }
       throw new Error(res.stderr.trim() || `tmux list-sessions failed with exit ${res.exitCode}`);
     }
-
-    return res.stdout
-      .split('\n')
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .map((line) => {
-        const [name = '', windowsStr = '1', attachedStr = '0', createdEpochStr = '0'] = line.split('\t');
-        const createdSec = Number(createdEpochStr);
-        return {
-          name,
-          windows: Number.parseInt(windowsStr, 10) || 1,
-          attached: attachedStr !== '0',
-          createdAt: Number.isFinite(createdSec) && createdSec > 0
-            ? new Date(createdSec * 1000).toISOString()
-            : new Date(0).toISOString(),
-        };
-      });
+    return parseTmuxSessionList(res.stdout);
   }
 
   async startSession(device: DeviceSummary, sessionName: string, cwd?: string): Promise<void> {
     const validName = validateSessionName(sessionName);
-    const tmuxBin = await resolveTmuxBinary(this.options.tmuxBin);
     const args = ['new-session', '-d', '-A', '-s', validName];
     if (cwd !== undefined) {
       const resolvedCwd = await this.resolveAllowedRealpath(device, cwd);
@@ -504,10 +469,7 @@ export class LocalTransport implements SshTransport {
       args.push('-c', toFs(resolvedCwd));
     }
 
-    const res = await runExecFile(tmuxBin, args, {
-      timeoutMs: this.options.defaultTimeoutMs ?? 10_000,
-      env: buildLocalExecEnv(),
-    });
+    const res = await this.runTmux(args);
     if (res.exitCode !== 0) {
       throw new Error(res.stderr.trim() || `tmux new-session failed with exit ${res.exitCode}`);
     }
@@ -515,12 +477,8 @@ export class LocalTransport implements SshTransport {
 
   async killSession(_device: DeviceSummary, sessionName: string): Promise<void> {
     const validName = validateSessionName(sessionName);
-    const tmuxBin = await resolveTmuxBinary(this.options.tmuxBin);
-    const res = await runExecFile(tmuxBin, ['kill-session', '-t', validName], {
-      timeoutMs: this.options.defaultTimeoutMs ?? 10_000,
-      env: buildLocalExecEnv(),
-    });
-    if (res.exitCode !== 0 && !/can't find session|no server running|No such file or directory/i.test(res.stderr)) {
+    const res = await this.runTmux(['kill-session', '-t', validName]);
+    if (res.exitCode !== 0 && !isTmuxNoSessionError(res.stderr)) {
       throw new Error(res.stderr.trim() || `tmux kill-session failed with exit ${res.exitCode}`);
     }
   }

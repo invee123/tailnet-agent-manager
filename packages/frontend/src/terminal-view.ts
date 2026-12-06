@@ -8,6 +8,7 @@ import {
   type TmuxSessionInfo,
 } from '@tailnet-console/shared';
 import { killSession, listSessions, sessionWsUrl } from './api.js';
+import { el, makeInput } from './dom.js';
 import {
   buildTmuxMenuModel,
   LastSessionStore,
@@ -41,59 +42,59 @@ export class TerminalView {
     private readonly onError: (message: string) => void,
     private readonly lastSessionStore: LastSessionStore = new LastSessionStore(),
   ) {
-    const toolbar = document.createElement('div');
-    toolbar.className = 'toolbar';
-
-    this.sessionSelect = document.createElement('select');
-    this.sessionSelect.className = 'select';
-    this.sessionSelect.addEventListener('change', () => {
-      if (this.sessionSelect.value === RECONNECT_LAST_OPTION_VALUE) {
-        this.sessionSelect.value = '';
-        this.reconnectLastSession();
-        return;
-      }
-      if (this.sessionSelect.value) {
-        this.sessionInput.value = this.sessionSelect.value;
-      }
+    this.sessionSelect = el('select', {
+      className: 'select',
+      on: {
+        change: () => {
+          if (this.sessionSelect.value === RECONNECT_LAST_OPTION_VALUE) {
+            this.sessionSelect.value = '';
+            this.reconnectLastSession();
+            return;
+          }
+          if (this.sessionSelect.value) {
+            this.sessionInput.value = this.sessionSelect.value;
+          }
+        },
+      },
     });
+    this.sessionInput = makeInput('tmux session name', { value: 'main' });
+    this.attachBtn = el('button', {
+      type: 'button',
+      className: 'btn primary',
+      text: 'Attach / Resume',
+      on: { click: () => this.attach() },
+    });
+    this.reconnectLastBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Reconnect Last',
+      disabled: true,
+      on: { click: () => this.reconnectLastSession() },
+    });
+    this.detachBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Detach',
+      disabled: true,
+      on: { click: () => this.detach() },
+    });
+    this.killBtn = el('button', {
+      type: 'button',
+      className: 'btn danger',
+      text: 'Kill Session',
+      on: { click: () => void this.killCurrentSession() },
+    });
+    this.refreshBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Refresh Sessions',
+      on: { click: () => void this.refreshSessions() },
+    });
+    this.statusBadge = el('span', { className: 'badge muted', text: 'Disconnected' });
 
-    this.sessionInput = document.createElement('input');
-    this.sessionInput.className = 'input';
-    this.sessionInput.placeholder = 'tmux session name';
-    this.sessionInput.value = 'main';
-
-    this.attachBtn = document.createElement('button');
-    this.attachBtn.type = 'button';
-    this.attachBtn.className = 'btn primary';
-    this.attachBtn.textContent = 'Attach / Resume';
-
-    this.reconnectLastBtn = document.createElement('button');
-    this.reconnectLastBtn.type = 'button';
-    this.reconnectLastBtn.className = 'btn';
-    this.reconnectLastBtn.textContent = 'Reconnect Last';
-    this.reconnectLastBtn.disabled = true;
-
-    this.detachBtn = document.createElement('button');
-    this.detachBtn.type = 'button';
-    this.detachBtn.className = 'btn';
-    this.detachBtn.textContent = 'Detach';
-    this.detachBtn.disabled = true;
-
-    this.killBtn = document.createElement('button');
-    this.killBtn.type = 'button';
-    this.killBtn.className = 'btn danger';
-    this.killBtn.textContent = 'Kill Session';
-
-    this.refreshBtn = document.createElement('button');
-    this.refreshBtn.type = 'button';
-    this.refreshBtn.className = 'btn';
-    this.refreshBtn.textContent = 'Refresh Sessions';
-
-    this.statusBadge = document.createElement('span');
-    this.statusBadge.className = 'badge muted';
-    this.statusBadge.textContent = 'Disconnected';
-
-    toolbar.append(
+    const toolbar = el(
+      'div',
+      { className: 'toolbar' },
       this.sessionSelect,
       this.sessionInput,
       this.attachBtn,
@@ -104,8 +105,7 @@ export class TerminalView {
       this.statusBadge,
     );
 
-    this.termContainer = document.createElement('div');
-    this.termContainer.className = 'terminal-host';
+    this.termContainer = el('div', { className: 'terminal-host' });
     container.append(toolbar, this.termContainer);
 
     this.terminal = new Terminal({
@@ -117,19 +117,12 @@ export class TerminalView {
     this.fitAddon = new FitAddon();
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.open(this.termContainer);
-
     this.terminal.onData((data) => {
       this.sendWs({ type: 'input', data });
     });
 
     this.resizeObserver = new ResizeObserver(() => this.fit());
     this.resizeObserver.observe(this.termContainer);
-
-    this.attachBtn.addEventListener('click', () => this.attach());
-    this.reconnectLastBtn.addEventListener('click', () => this.reconnectLastSession());
-    this.detachBtn.addEventListener('click', () => this.detach());
-    this.refreshBtn.addEventListener('click', () => void this.refreshSessions());
-    this.killBtn.addEventListener('click', () => void this.killCurrentSession());
   }
 
   setDevice(device: DeviceSummary | null): void {
@@ -236,38 +229,30 @@ export class TerminalView {
     const lastSession = this.device ? this.lastSessionStore.get(this.device.hostname) : null;
     const model = buildTmuxMenuModel(this.sessions, lastSession);
 
-    this.sessionSelect.replaceChildren();
-    const placeholder = document.createElement('option');
-    placeholder.value = '';
-    placeholder.textContent = model.placeholder;
-    this.sessionSelect.appendChild(placeholder);
+    this.sessionSelect.replaceChildren(el('option', { value: '', text: model.placeholder }));
 
     if (model.reconnectOption) {
-      const reconnectGroup = document.createElement('optgroup');
-      reconnectGroup.label = 'Last Accessed';
-      const opt = document.createElement('option');
-      opt.value = model.reconnectOption.value;
-      opt.dataset.action = 'reconnect-last';
-      opt.textContent = model.reconnectOption.label;
-      reconnectGroup.appendChild(opt);
-      this.sessionSelect.appendChild(reconnectGroup);
+      this.sessionSelect.append(
+        el(
+          'optgroup',
+          { label: 'Last Accessed' },
+          el('option', {
+            value: model.reconnectOption.value,
+            text: model.reconnectOption.label,
+            dataset: { action: 'reconnect-last' },
+          }),
+        ),
+      );
     }
 
     if (model.activeOptions.length > 0) {
-      const targetParent: HTMLSelectElement | HTMLOptGroupElement = model.reconnectOption
-        ? (() => {
-            const activeGroup = document.createElement('optgroup');
-            activeGroup.label = 'Active Sessions';
-            this.sessionSelect.appendChild(activeGroup);
-            return activeGroup;
-          })()
-        : this.sessionSelect;
-
-      for (const item of model.activeOptions) {
-        const opt = document.createElement('option');
-        opt.value = item.value;
-        opt.textContent = item.label;
-        targetParent.appendChild(opt);
+      const opts = model.activeOptions.map((item) =>
+        el('option', { value: item.value, text: item.label }),
+      );
+      if (model.reconnectOption) {
+        this.sessionSelect.append(el('optgroup', { label: 'Active Sessions' }, ...opts));
+      } else {
+        this.sessionSelect.append(...opts);
       }
     }
 

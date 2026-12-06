@@ -50,6 +50,8 @@ export interface SshTransport {
     cols: number,
     rows: number,
   ): Promise<PtyChannel>;
+
+  close?(): Promise<void> | void;
 }
 
 export class RoutingTransport implements SshTransport {
@@ -103,5 +105,9 @@ export class RoutingTransport implements SshTransport {
     rows: number,
   ): Promise<PtyChannel> {
     return this.pick(device).openSessionPty(device, sessionName, cols, rows);
+  }
+
+  async close(): Promise<void> {
+    await Promise.all([this.transports.ssh.close?.(), this.transports.local.close?.()]);
   }
 }
