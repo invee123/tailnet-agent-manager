@@ -5,6 +5,7 @@ import {
   buildTmuxMenuModel,
   LastSessionStore,
   RECONNECT_LAST_OPTION_VALUE,
+  resolveAutoReconnectSession,
   type StorageLike,
 } from '../src/last-session-store.js';
 
@@ -150,5 +151,31 @@ describe('buildTmuxMenuModel', () => {
       { value: 'main', label: 'main (2w, attached)', isLast: false },
       { value: 'deploy', label: 'deploy (1w)', isLast: false },
     ]);
+  });
+});
+
+describe('resolveAutoReconnectSession', () => {
+  const sampleSessions: TmuxSessionInfo[] = [
+    { name: 'main', windows: 2, attached: true, createdAt: '2026-01-01T00:00:00.000Z' },
+    { name: 'deploy', windows: 1, attached: false, createdAt: '2026-01-01T01:00:00.000Z' },
+  ];
+
+  it('returns the saved session name when a matching session is running', () => {
+    assert.equal(resolveAutoReconnectSession(sampleSessions, 'deploy'), 'deploy');
+    assert.equal(resolveAutoReconnectSession(sampleSessions, '  main  '), 'main');
+  });
+
+  it('returns null when the saved session is not running', () => {
+    assert.equal(resolveAutoReconnectSession(sampleSessions, 'agent'), null);
+  });
+
+  it('returns null when there are no active sessions', () => {
+    assert.equal(resolveAutoReconnectSession([], 'main'), null);
+  });
+
+  it('returns null when lastSession is null or blank', () => {
+    assert.equal(resolveAutoReconnectSession(sampleSessions, null), null);
+    assert.equal(resolveAutoReconnectSession(sampleSessions, ''), null);
+    assert.equal(resolveAutoReconnectSession(sampleSessions, '   '), null);
   });
 });

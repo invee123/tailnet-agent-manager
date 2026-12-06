@@ -161,3 +161,17 @@ export function buildTmuxMenuModel(
     activeOptions,
   };
 }
+
+/**
+ * Returns the saved session name if it is currently running in `sessions`,
+ * or `null` otherwise.
+ */
+export function resolveAutoReconnectSession(
+  sessions: readonly TmuxSessionInfo[],
+  lastSession: string | null,
+): string | null {
+  if (!lastSession) return null;
+  const trimmed = lastSession.trim();
+  if (!trimmed) return null;
+  return sessions.some((s) => s.name === trimmed) ? trimmed : null;
+}

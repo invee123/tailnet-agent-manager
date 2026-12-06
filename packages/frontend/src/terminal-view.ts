@@ -12,6 +12,7 @@ import {
   buildTmuxMenuModel,
   LastSessionStore,
   RECONNECT_LAST_OPTION_VALUE,
+  resolveAutoReconnectSession,
 } from './last-session-store.js';
 
 export class TerminalView {
@@ -19,6 +20,8 @@ export class TerminalView {
   private socket: WebSocket | null = null;
   private activeSession: string | null = null;
   private sessions: TmuxSessionInfo[] = [];
+  private deviceSelectionSeq = 0;
+  private autoReconnectPending = false;
   private readonly terminal: Terminal;
   private readonly fitAddon: FitAddon;
   private readonly resizeObserver: ResizeObserver;
@@ -130,6 +133,8 @@ export class TerminalView {
   }
 
   setDevice(device: DeviceSummary | null): void {
+    this.deviceSelectionSeq += 1;
+    this.autoReconnectPending = false;
     this.detach();
     this.device = device;
     this.sessions = [];
@@ -152,8 +157,10 @@ export class TerminalView {
       this.terminal.writeln(`\r\n[policy] "sessions" op is disabled on ${device.hostname}`);
       return;
     }
-    this.statusBadge.textContent = 'Disconnected';
-    void this.refreshSessions();
+    const willTryAutoReconnect = lastSession !== null;
+    this.autoReconnectPending = willTryAutoReconnect;
+    this.statusBadge.textContent = willTryAutoReconnect ? 'Checking sessions...' : 'Disconnected';
+    void this.refreshSessions({ autoReconnect: willTryAutoReconnect });
   }
 
   fit(): void {
@@ -181,15 +188,45 @@ export class TerminalView {
       !canSessions || !lastSession || this.activeSession === lastSession;
   }
 
-  private async refreshSessions(): Promise<void> {
+  private async refreshSessions(options?: { autoReconnect?: boolean }): Promise<void> {
     if (!this.device || !this.device.allowedOps.includes('sessions')) return;
     const targetHostname = this.device.hostname;
+    const selectionSeq = this.deviceSelectionSeq;
     try {
       const sessions = await listSessions(targetHostname);
-      if (this.device?.hostname !== targetHostname) return;
+      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+        return;
+      }
       this.renderSessions(sessions);
+
+      const shouldAutoReconnect =
+        options?.autoReconnect === true &&
+        this.autoReconnectPending &&
+        !this.socket &&
+        !this.activeSession;
+      if (options?.autoReconnect) {
+        this.autoReconnectPending = false;
+      }
+      if (shouldAutoReconnect) {
+        const lastSession = this.lastSessionStore.get(targetHostname);
+        const targetSession = resolveAutoReconnectSession(sessions, lastSession);
+        if (targetSession) {
+          this.sessionInput.value = targetSession;
+          this.attach(targetSession);
+          return;
+        }
+        this.statusBadge.textContent = 'Disconnected';
+      }
     } catch (err) {
-      if (this.device?.hostname !== targetHostname) return;
+      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+        return;
+      }
+      if (options?.autoReconnect) {
+        this.autoReconnectPending = false;
+      }
+      if (!this.socket && !this.activeSession) {
+        this.statusBadge.textContent = 'Disconnected';
+      }
       this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
     }
   }
@@ -258,7 +295,9 @@ export class TerminalView {
 
     const deviceHostname = this.device.hostname;
     this.detach();
-    this.fitAddon.fit();
+    if (this.termContainer.clientWidth > 0 && this.termContainer.clientHeight > 0) {
+      this.fitAddon.fit();
+    }
     const cols = Math.max(20, this.terminal.cols || 100);
     const rows = Math.max(5, this.terminal.rows || 30);
     const url = sessionWsUrl(deviceHostname, session, cols, rows);
@@ -281,7 +320,9 @@ export class TerminalView {
         this.sessionInput.value = msg.session;
         this.statusBadge.textContent = `Attached: ${msg.session}`;
         this.syncReconnectControls();
-        this.terminal.focus();
+        if (this.termContainer.clientWidth > 0 && this.termContainer.clientHeight > 0) {
+          this.terminal.focus();
+        }
         void this.refreshSessions();
       } else if (msg.type === 'output') {
         this.terminal.write(msg.data);
@@ -311,6 +352,7 @@ export class TerminalView {
   }
 
   detach(): void {
+    this.autoReconnectPending = false;
     if (this.socket) {
       const ws = this.socket;
       this.socket = null;
