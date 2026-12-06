@@ -1,6 +1,4 @@
 import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
   ALL_DEVICE_OPS,
@@ -13,6 +11,7 @@ import {
   validateRemotePath,
   validateSshUsername,
 } from '@tailnet-console/shared';
+import { expandLocalAllowedRoot } from '../platform/local-paths.js';
 
 export interface InventoryDefaults {
   sshPort: number;
@@ -64,13 +63,7 @@ function parseTransport(rawValue: unknown, hostname: string): DeviceTransport {
 }
 
 function expandLocalRoot(rawRoot: string): string {
-  if (rawRoot === '~') {
-    return os.homedir();
-  }
-  if (rawRoot.startsWith('~/')) {
-    return path.posix.join(os.homedir(), rawRoot.slice(2));
-  }
-  return rawRoot;
+  return expandLocalAllowedRoot(rawRoot);
 }
 
 export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {

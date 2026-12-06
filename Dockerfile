@@ -1,5 +1,5 @@
-# OPTIONAL Linux/Docker alternative (macOS launchd under deploy/launchd/ is the
-# primary deployment path for a macOS hub).
+# Linux container image for a hub that can sit next to a local model runtime.
+# macOS uses deploy/launchd; a Linux host can also use deploy/systemd.
 FROM node:24-slim AS builder
 
 WORKDIR /app

@@ -1,4 +1,4 @@
-.PHONY: install dev build typecheck lint test start clean launchd-install launchd-uninstall
+.PHONY: install dev build typecheck lint test start clean launchd-install launchd-uninstall systemd-user-install
 
 install:
 	npm install
@@ -29,3 +29,6 @@ launchd-install:
 
 launchd-uninstall:
 	./deploy/launchd/uninstall.sh
+
+systemd-user-install:
+	./deploy/systemd/install-user.sh

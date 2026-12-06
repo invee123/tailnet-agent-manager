@@ -37,6 +37,8 @@ Tailnet Console authenticates callers via Tailscale LocalAPI `/localapi/v0/whois
 
 ### 4. Local Hub Execution (`transport: local`) & `sameuserproof` Hygiene
 
-- `LocalTransport` executes commands via `child_process.execFile(..., { shell: false })`, strips backend secrets/config env vars via a strict environment allowlist, resolves `tmux`/`python3` from trusted system paths before `~/.local/bin`, and reads regular files only (`O_RDONLY | O_NOFOLLOW`, rejecting FIFOs/devices).
+- `LocalTransport` executes commands via `child_process.execFile(..., { shell: false })`, strips backend secrets/config env vars via a strict environment allowlist, resolves `tmux`/`python3` from trusted system paths before `~/.local/bin` on POSIX, and reads regular files only (`O_RDONLY` plus `O_NOFOLLOW` where the OS provides it, rejecting FIFOs/devices).
 - On macOS, `/Library/Tailscale/sameuserproof-<port>` is read strictly in memory at runtime, cached briefly (5s TTL), and redacted from errors, HTTP responses, and `audit.jsonl`. Never place `sameuserproof` tokens in env files, plists, or bug reports.
+- On Windows the hub authenticates to Tailscale over the service named pipe (`\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled`). That pipe is trusted because only Administrators can create pipes under `ProtectedPrefix\Administrators`. There is no `sameuserproof` file. Native Windows hubs do not allocate a local PTY; `sessions` stays a POSIX capability.
+- Windows local `allowedRoots` may be written as `~/` or `C:\Users\...`. Inventory stores `/C:/...` so the shared path validator can keep rejecting raw backslashes on the API and SSH boundary. `LocalTransport` maps that form back to a native path only when calling `fs`.
 - Never run `TAILNET_CONSOLE_AUTH_MODE=local-dev` or `TAILNET_CONSOLE_SSH_MODE=mock` in production.

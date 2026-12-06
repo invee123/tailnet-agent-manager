@@ -60,7 +60,7 @@ export async function startBackendWithBindRetry(
         continue;
       }
       throw new Error(
-        'Unable to determine Tailscale bind IP from Tailscale LocalAPI or utun interfaces; set TAILNET_CONSOLE_HOST to your 100.x.y.z Tailscale IP',
+        'Unable to determine Tailscale bind IP from Tailscale LocalAPI or local tailnet interfaces; set TAILNET_CONSOLE_HOST to your 100.x.y.z Tailscale IP',
       );
     }
 

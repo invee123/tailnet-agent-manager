@@ -2,8 +2,8 @@
 
 This guide covers **both** supported MCP topologies for `tailnet-console`:
 
-1. **Hub-Only MCP (recommended for a local model on the hub):** Run one always-on backend daemon and one MCP server on the hub machine, and let a local model on the hub manage every connected Tailscale device. Managed remote nodes do **not** need this repo or an MCP server installed.
-2. **Client-Node MCP (optional distributed clients):** Run `@tailnet-console/mcp` on authorized remote Tailscale devices (macOS, Linux, or Windows) so agents or local models on those machines can invoke hub tools over Tailscale without holding SSH keys, `devices.yaml`, or a backend daemon.
+1. **Hub-only MCP:** Run the backend and the MCP server on the machine that runs the local model. That hub can be macOS, Linux, or Windows. The local model manages every connected Tailscale device through the hub. Managed remote nodes do not need this repo or an MCP server installed.
+2. **Client-node MCP:** Run `@tailnet-console/mcp` on another authorized tailnet device (macOS, Linux, or Windows) so a local model there can call the hub without holding SSH keys, `devices.yaml`, or a backend daemon.
 
 ---
 
@@ -24,7 +24,7 @@ This guide covers **both** supported MCP topologies for `tailnet-console`:
                     │                                   │
        transport: local                            transport: ssh
                     ▼                                   ▼
-            [macOS / Linux Hub]             [Managed Remote Nodes]
+            [macOS / Linux / Windows Hub]   [Managed Remote Nodes]
                                             (Linux / Windows / macOS — SSH/SFTP only; no MCP)
 ```
 
@@ -32,13 +32,13 @@ This guide covers **both** supported MCP topologies for `tailnet-console`:
 
 | Role | Needs Repo Built | Runs Backend Daemon | Runs `packages/mcp` | Needs SSH Keys / `devices.yaml` |
 | --- | --- | --- | --- | --- |
-| **Hub** | Full workspace (`npm run build`) | Yes (`launchd` / `systemd` / Docker) | Yes (if running local model/agent on hub) | Yes |
+| **Hub** | Full workspace (`npm run build`) | Yes (launchd, systemd, Docker, or a Windows logon task) | Yes, beside the local model | Yes |
 | **Managed Remote Node** | No | No | No | No (only Tailscale SSH / OpenSSH + SFTP + optional `tmux`) |
 | **Optional MCP Client Node** | `@tailnet-console/shared` + `@tailnet-console/mcp` only | No | Yes (spawned by the client's agent) | No |
 
 ### How the `stdio` Lifecycle Works
 
-- **`packages/backend` is the always-on daemon.** It stays running in the background (for example via `launchd` on macOS), holds `devices.yaml`, authenticates callers via Tailscale LocalAPI WhoIs, enforces `allowedOps` and `allowedRoots`, executes local/SSH operations, and writes `audit.jsonl`.
+- **`packages/backend` is the always-on daemon.** It stays running in the background (launchd, systemd, Docker, or a Windows logon task), holds `devices.yaml`, authenticates callers via Tailscale LocalAPI WhoIs, enforces `allowedOps` and `allowedRoots`, executes local/SSH operations, and writes `audit.jsonl`.
 - **`packages/mcp` is a `stdio` subprocess, not a standalone daemon.** You do not start it manually in the background. Instead, your local-model client or coding harness automatically spawns `node /path/to/tailnet-agent-manager/packages/mcp/dist/index.js` when a session starts and communicates over stdin/stdout, forwarding tool calls over HTTP/WebSocket to `TAILNET_CONSOLE_URL`.
 - **Streamable HTTP clients:** If your local-model runtime only supports **Streamable HTTP** MCP (instead of `stdio` MCP), place a `stdio`-to-HTTP MCP bridge in front of `packages/mcp` or expose an HTTP MCP transport on the hub.
 
@@ -52,10 +52,11 @@ Run from `/path/to/tailnet-agent-manager`:
 
 ```bash
 npm install
-brew install tmux   # Optional on macOS hub: required for `sessions`
 npm run build
 node packages/mcp/dist/index.js < /dev/null
 ```
+
+Install `tmux` only if this hub should serve local `sessions` (macOS: `brew install tmux`; Linux: the distro package, for example `sudo apt install tmux`). Native Windows hubs support `exec` and files, not local `tmux` sessions.
 
 Expected output from the smoke test:
 
@@ -63,46 +64,52 @@ Expected output from the smoke test:
 [tailnet-console-mcp] stdio server ready
 ```
 
-### Option A: Production macOS Hub (Recommended)
+### Production hub (macOS, Linux, or Windows)
 
-1. Create config and log directories and copy the example files:
+1. Create the config directory and copy the example files. On macOS and Linux, `chmod 0640` the env file and inventory. On Windows, use `%USERPROFILE%\.config\tailnet-console`.
 
 ```bash
-mkdir -p ~/.config/tailnet-console ~/Library/Logs/tailnet-console
+mkdir -p ~/.config/tailnet-console ~/.local/state/tailnet-console
 cp config/devices.yaml.example ~/.config/tailnet-console/devices.yaml
 cp deploy/tailnet-console.env.example ~/.config/tailnet-console/env
-chmod 0640 ~/.config/tailnet-console/env ~/.config/tailnet-console/devices.yaml
 ```
 
-2. Inspect your hub's Tailscale IPv4 and MagicDNS hostnames:
+2. Inspect the hub's Tailscale IPv4 and MagicDNS hostnames (`tailscale ip -4` and `tailscale status`).
 
-```bash
-tailscale ip -4
-tailscale status
-```
+3. Edit `devices.yaml`:
+   - Replace the example MagicDNS hostnames with names from `tailscale status`.
+   - Set `transport: local` on the hub itself and `transport: ssh` (with non-empty `allowedRoots`) on managed remote nodes.
+   - Set `auth.allowedUsers` to your Tailscale login email(s). An empty policy fails closed unless `auth.allowAllTailnetUsers: true`.
 
-3. Edit `~/.config/tailnet-console/devices.yaml`:
-   - Replace the example MagicDNS hostnames (`my-macbook.tailnet-name.ts.net`, etc.) with real MagicDNS names from `tailscale status`.
-   - Configure `transport: local` for the hub itself and `transport: ssh` (with non-empty `allowedRoots`) for managed remote nodes.
-   - Set `auth.allowedUsers` to your Tailscale login email(s) (or `[]` to allow any user on your tailnet) and optionally restrict `auth.allowedTags` if using tagged nodes.
-
-4. Review `~/.config/tailnet-console/env`:
-   - Leave `TAILNET_CONSOLE_HOST=` blank for automatic Tailscale IP discovery via LocalAPI/`utun`, or pin your `100.x.y.z` Tailscale IPv4.
+4. Review the env file:
+   - Leave `TAILNET_CONSOLE_HOST` blank to discover the Tailscale IP, or pin `100.x.y.z`.
+   - Leave `TAILSCALE_LOCALAPI` unset so the hub uses `macos-tcp`, `unix`, or `windows-pipe` for this operating system.
    - Keep `TAILNET_CONSOLE_AUTH_MODE=tailscale-whois` and `TAILNET_CONSOLE_SSH_MODE=ssh2`.
 
-5. Preview and install the macOS LaunchAgent:
+5. Install a supervisor for this operating system:
 
 ```bash
+# macOS
 ./deploy/launchd/install.sh --dry-run
 make launchd-install
+
+# Linux workstation (local models under $HOME)
+./deploy/systemd/install-user.sh --dry-run
+make systemd-user-install
 ```
 
-*(Linux hub option: see [deploy/systemd/tailnet-console.service](deploy/systemd/tailnet-console.service) or [docker-compose.yml](docker-compose.yml) with `TAILSCALE_LOCALAPI=unix` and `TAILSCALE_SOCKET=/var/run/tailscale/tailscaled.sock`.)*
+```powershell
+# Windows (starts at logon)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\install-task.ps1 -DryRun
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\windows\install-task.ps1
+```
+
+A Linux service account or container can use [deploy/systemd/tailnet-console.service](deploy/systemd/tailnet-console.service) or [docker-compose.yml](docker-compose.yml) with `TAILSCALE_LOCALAPI=unix` and `TAILSCALE_SOCKET=/var/run/tailscale/tailscaled.sock`.
 
 **Security invariants (do not skip):**
 - Never bind `0.0.0.0` or `::`.
 - Never use `TAILNET_CONSOLE_AUTH_MODE=local-dev` or `TAILNET_CONSOLE_SSH_MODE=mock` in production.
-- Never copy `/Library/Tailscale/sameuserproof-*` tokens into env files, plists, or configs—the backend reads the proof token dynamically at runtime.
+- Never copy `/Library/Tailscale/sameuserproof-*` tokens into env files, plists, or configs. On macOS the backend reads that proof token at runtime. Linux and Windows do not use that file.
 
 ### Option B: Local Mock/Dev Testing (Development Only)
 
@@ -275,4 +282,4 @@ Then verify and approve the pending node from the Hub UI (**Pending Remote Appro
 | `403 AUTH_USER_NOT_ALLOWED` / `AUTH_TAG_NOT_ALLOWED` / `AUTH_NODE_NOT_ALLOWED` / `AUTH_POLICY_EMPTY` | Caller's Tailscale user, tags, or node are not permitted in `devices.yaml` (or all allowlists are empty) | Add the caller's login email to `auth.allowedUsers`, tag to `auth.allowedTags`, or node to `auth.allowedNodes` on the hub |
 | `403` `allowedOps` or `allowedRoots` error | Target device lacks the op or path is outside configured canonical roots | Update the device's `allowedOps` / `allowedRoots` on the hub (or edit `devices.yaml` for `transport: local`) |
 | `run-command` times out around 35s | Long-running command exceeded the MCP HTTP client timeout | Use `start-session` + `attach-session` (`tmux`) instead |
-| `tmux` not found on hub or remote Mac | Homebrew `tmux` is not installed | Run `brew install tmux` on the target Mac |
+| `tmux` not found, or local PTY unavailable | The hub has no `tmux`, or it is native Windows | macOS: `brew install tmux`. Linux: install the distro `tmux` package. Native Windows hubs have no local sessions; use `exec` and files, or attach sessions on a POSIX device. |

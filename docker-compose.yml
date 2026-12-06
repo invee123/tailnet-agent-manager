@@ -1,7 +1,5 @@
-# OPTIONAL Linux/Docker alternative (macOS launchd under deploy/launchd/ is the
-# primary deployment path for a macOS hub).
-#
-# Tailnet Console deployment via Docker Compose on a Linux host.
+# Tailnet Console hub on a Linux host via Docker Compose.
+# macOS uses deploy/launchd; a bare Linux host can use deploy/systemd.
 #
 # Tailscale access strategy:
 # 1) Default below: network_mode: host + bind-mount host tailscaled.sock.

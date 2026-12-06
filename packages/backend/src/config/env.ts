@@ -5,7 +5,11 @@ import { fileURLToPath } from 'node:url';
 export type AuthMode = 'tailscale-whois' | 'local-dev';
 export type SshMode = 'ssh2' | 'mock';
 export type HostKeyCheckingMode = 'disabled-tailscale' | 'strict';
-export type LocalApiMode = 'macos-tcp' | 'unix';
+export type LocalApiMode = 'macos-tcp' | 'unix' | 'windows-pipe';
+
+/** Tailscale service named pipe. Only Administrators can create pipes under this prefix. */
+export const DEFAULT_WINDOWS_TAILSCALE_PIPE =
+  '\\\\.\\pipe\\ProtectedPrefix\\Administrators\\Tailscale\\tailscaled';
 
 export interface BackendEnvConfig {
   host?: string;
@@ -14,6 +18,7 @@ export interface BackendEnvConfig {
   sshMode: SshMode;
   tailscaleLocalApi: LocalApiMode;
   tailscaleSocket: string;
+  tailscaleWindowsPipe: string;
   tailscaleLocalApiDir: string;
   tailscaleLocalApiPort?: number;
   tailscaleLocalApiProofFile?: string;
@@ -112,10 +117,11 @@ export function loadBackendEnv(
     'disabled-tailscale',
     'SSH_HOST_KEY_CHECKING',
   );
-  const defaultLocalApi: LocalApiMode = platform === 'darwin' ? 'macos-tcp' : 'unix';
+  const defaultLocalApi: LocalApiMode =
+    platform === 'darwin' ? 'macos-tcp' : platform === 'win32' ? 'windows-pipe' : 'unix';
   const tailscaleLocalApi = parseEnum(
     env.TAILSCALE_LOCALAPI,
-    ['macos-tcp', 'unix'] as const,
+    ['macos-tcp', 'unix', 'windows-pipe'] as const,
     defaultLocalApi,
     'TAILSCALE_LOCALAPI',
   );
@@ -137,6 +143,7 @@ export function loadBackendEnv(
     sshMode,
     tailscaleLocalApi,
     tailscaleSocket: env.TAILSCALE_SOCKET?.trim() || '/var/run/tailscale/tailscaled.sock',
+    tailscaleWindowsPipe: env.TAILSCALE_WINDOWS_PIPE?.trim() || DEFAULT_WINDOWS_TAILSCALE_PIPE,
     tailscaleLocalApiDir: expandHomePath(
       env.TAILSCALE_LOCALAPI_DIR?.trim() || '/Library/Tailscale',
       homeDir,

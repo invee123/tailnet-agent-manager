@@ -44,3 +44,12 @@
   - Real `install.sh` / `launchctl bootstrap` execution (only `--dry-run` and `plutil -lint` were run).
   - Live local `tmux` session creation/attach (`tmux` requires `brew install tmux` on macOS).
   - Live `ssh2` connections to remote Linux, Windows, or macOS hosts, interactive browser UI testing, or `pmset` sleep testing.
+
+## Revision 3: Hub and MCP on the local-model host
+
+The hub is no longer documented as a Mac with Linux as an optional extra. macOS, Linux, and Windows can each run the backend and the MCP server beside a local model.
+
+- LocalAPI defaults are `macos-tcp` (macOS), `unix` (Linux), and `windows-pipe` (Windows named pipe, no `sameuserproof`).
+- Windows `transport: local` roots normalize to `/C:/...` before path validation and map back to native paths only inside `LocalTransport`.
+- Local `tmux` sessions stay POSIX (`python3` PTY). Native Windows hubs support `exec` and files and return `503` for a local PTY.
+- Supervisors: existing launchd, Linux user systemd (`deploy/systemd/install-user.sh`) so `$HOME` model files are visible, and a Windows logon task (`deploy/windows`).

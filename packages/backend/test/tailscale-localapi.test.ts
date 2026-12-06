@@ -13,7 +13,7 @@ import {
   TailscaleLocalApiClient,
 } from '../src/auth/tailscale-whois.js';
 import { parseDevicesInventoryYaml } from '../src/config/devices.js';
-import { loadBackendEnv } from '../src/config/env.js';
+import { DEFAULT_WINDOWS_TAILSCALE_PIPE, loadBackendEnv } from '../src/config/env.js';
 import { startBackendWithBindRetry } from '../src/index.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
 
@@ -83,6 +83,16 @@ describe('Tailscale LocalAPI client, env defaults, and WhoIs auth', () => {
     const linuxEnv = loadBackendEnv({}, 'linux');
     assert.equal(linuxEnv.tailscaleLocalApi, 'unix');
     assert.equal(linuxEnv.tailscaleSocket, '/var/run/tailscale/tailscaled.sock');
+
+    const windowsEnv = loadBackendEnv({}, 'win32');
+    assert.equal(windowsEnv.tailscaleLocalApi, 'windows-pipe');
+    assert.equal(windowsEnv.tailscaleWindowsPipe, DEFAULT_WINDOWS_TAILSCALE_PIPE);
+
+    const windowsOverride = loadBackendEnv(
+      { TAILSCALE_WINDOWS_PIPE: '\\\\.\\pipe\\tailscale-test' },
+      'win32',
+    );
+    assert.equal(windowsOverride.tailscaleWindowsPipe, '\\\\.\\pipe\\tailscale-test');
 
     const overrideEnv = loadBackendEnv(
       {
@@ -402,6 +412,44 @@ devices:
       assert.equal(id.nodeName, 'linux-node.tailnet-example.ts.net');
     } finally {
       await closeServer(unixServer);
+      await fs.rm(sockPath, { force: true });
+    }
+  });
+
+  it('talks to the Windows named-pipe LocalAPI with Sec-Tailscale and without sameuserproof basic auth', async () => {
+    const sockPath = path.join(os.tmpdir(), `tc-localapi-pipe-${process.pid}-${Date.now()}.sock`);
+    await fs.rm(sockPath, { force: true });
+
+    const pipeServer = http.createServer((req, res) => {
+      if (req.headers['sec-tailscale'] !== 'localapi' || req.headers.authorization) {
+        res.writeHead(401);
+        res.end('unauthorized');
+        return;
+      }
+      if (req.headers.host !== 'local-tailscaled.pipe') {
+        res.writeHead(400);
+        res.end('unexpected host');
+        return;
+      }
+      if (req.url === '/localapi/v0/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ Self: { TailscaleIPs: ['100.64.70.8'] } }));
+        return;
+      }
+      res.writeHead(404);
+      res.end();
+    });
+
+    await listenServer(pipeServer, sockPath);
+    try {
+      const client = new TailscaleLocalApiClient({
+        mode: 'windows-pipe',
+        pipePath: sockPath,
+      });
+      const ip = await discoverLocalTailscaleIp(client, { networkInterfaces: () => ({}) });
+      assert.equal(ip, '100.64.70.8');
+    } finally {
+      await closeServer(pipeServer);
       await fs.rm(sockPath, { force: true });
     }
   });

@@ -1,4 +1,6 @@
-# OPTIONAL Linux alternative (macOS launchd under deploy/launchd/ is the primary deploy path).
+# Linux system unit for a dedicated hub account.
+# A workstation that runs a local model in $HOME should use deploy/systemd/install-user.sh
+# instead: ProtectHome=yes below blocks this service from reading model files under /home.
 [Unit]
 Description=Tailnet Console (Tailscale SSH/SFTP/tmux web & MCP backend)
 After=network-online.target tailscaled.service

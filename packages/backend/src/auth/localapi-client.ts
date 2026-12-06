@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import path from 'node:path';
-import type { BackendEnvConfig, LocalApiMode } from '../config/env.js';
+import { type BackendEnvConfig, DEFAULT_WINDOWS_TAILSCALE_PIPE, type LocalApiMode } from '../config/env.js';
 
 export interface TailscaleLocalApiConfig {
   mode: LocalApiMode;
   socketPath?: string;
+  pipePath?: string;
   macosDir?: string;
   portOverride?: number;
   proofFileOverride?: string;
@@ -58,6 +59,7 @@ export function createLocalApiConfigFromEnv(env: BackendEnvConfig): TailscaleLoc
   return {
     mode: env.tailscaleLocalApi,
     socketPath: env.tailscaleSocket,
+    pipePath: env.tailscaleWindowsPipe,
     macosDir: env.tailscaleLocalApiDir,
     ...(env.tailscaleLocalApiPort !== undefined ? { portOverride: env.tailscaleLocalApiPort } : {}),
     ...(env.tailscaleLocalApiProofFile !== undefined
@@ -193,15 +195,18 @@ export class TailscaleLocalApiClient {
   }
 
   async queryJson<T>(apiPath: string): Promise<T> {
-    if (this.config.mode === 'unix') {
-      const socketPath = this.config.socketPath ?? DEFAULT_SOCKET_PATH;
+    if (this.config.mode === 'unix' || this.config.mode === 'windows-pipe') {
+      const isPipe = this.config.mode === 'windows-pipe';
+      const socketPath = isPipe
+        ? (this.config.pipePath ?? DEFAULT_WINDOWS_TAILSCALE_PIPE)
+        : (this.config.socketPath ?? DEFAULT_SOCKET_PATH);
       return this.performRequest<T>(
         {
           socketPath,
           path: apiPath,
           method: 'GET',
           headers: {
-            Host: 'local-tailscaled.sock',
+            Host: isPipe ? 'local-tailscaled.pipe' : 'local-tailscaled.sock',
             'Sec-Tailscale': 'localapi',
           },
         },

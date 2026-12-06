@@ -14,6 +14,7 @@ import {
   validateRemotePath,
   validateSessionName,
 } from '@tailnet-console/shared';
+import { fsPathToLocalApiPath, localApiPathToFsPath } from '../platform/local-paths.js';
 import { buildLocalExecEnv, resolveTmuxBinary, spawnLocalPty } from './local-pty.js';
 import type {
   PtyChannel,
@@ -50,6 +51,32 @@ export interface LocalTransportOptions {
   defaultTimeoutMs?: number;
   tmuxBin?: string;
   pythonBin?: string;
+}
+
+function toFs(apiPath: string): string {
+  return localApiPathToFsPath(apiPath);
+}
+
+function fromFs(fsPath: string): string {
+  return fsPathToLocalApiPath(fsPath);
+}
+
+function withOptionalFlag(flags: number, flag: number | undefined): number {
+  return typeof flag === 'number' ? flags | flag : flags;
+}
+
+function localReadFlags(): number {
+  return withOptionalFlag(
+    withOptionalFlag(fsConstants.O_RDONLY, fsConstants.O_NOFOLLOW),
+    fsConstants.O_NONBLOCK,
+  );
+}
+
+function localWriteFlags(): number {
+  return withOptionalFlag(
+    fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC,
+    fsConstants.O_NOFOLLOW,
+  );
 }
 
 function classifyMode(mode: number): FileEntryKind {
@@ -189,7 +216,7 @@ export class LocalTransport implements SshTransport {
     for (const root of device.allowedRoots) {
       const normalized = validateRemotePath(root);
       try {
-        resolved.push(await fs.realpath(normalized));
+        resolved.push(fromFs(await fs.realpath(toFs(normalized))));
       } catch {
         resolved.push(normalized);
       }
@@ -205,7 +232,7 @@ export class LocalTransport implements SshTransport {
     const validated = validateRemotePath(rawPath, device.allowedRoots);
     let realPath: string;
     try {
-      realPath = await fs.realpath(validated);
+      realPath = fromFs(await fs.realpath(toFs(validated)));
     } catch (err) {
       throw mapFsError(err, validated, missingCode);
     }
@@ -228,7 +255,7 @@ export class LocalTransport implements SshTransport {
     let resolvedCwd: string;
     if (options.cwd !== undefined) {
       resolvedCwd = await this.resolveAllowedRealpath(device, options.cwd);
-      const st = await fs.stat(resolvedCwd);
+      const st = await fs.stat(toFs(resolvedCwd));
       if (!st.isDirectory()) {
         throw new SecurityError('NOT_A_DIRECTORY', `cwd is not a directory: ${resolvedCwd}`, 400);
       }
@@ -243,7 +270,7 @@ export class LocalTransport implements SshTransport {
     }
 
     const result = await runExecFile(exe, args, {
-      cwd: resolvedCwd,
+      cwd: toFs(resolvedCwd),
       timeoutMs: options.timeoutMs,
       env: buildLocalExecEnv(),
     });
@@ -267,7 +294,7 @@ export class LocalTransport implements SshTransport {
     const resolvedDir = await this.resolveAllowedRealpath(device, remotePath);
     let dirStats;
     try {
-      dirStats = await fs.stat(resolvedDir);
+      dirStats = await fs.stat(toFs(resolvedDir));
     } catch (err) {
       throw mapFsError(err, resolvedDir);
     }
@@ -275,12 +302,12 @@ export class LocalTransport implements SshTransport {
       throw new SecurityError('NOT_A_DIRECTORY', `Not a directory: ${resolvedDir}`, 400);
     }
 
-    const dirents = await fs.readdir(resolvedDir, { withFileTypes: true });
+    const dirents = await fs.readdir(toFs(resolvedDir), { withFileTypes: true });
     const entries: FileEntry[] = [];
     for (const entry of dirents) {
       const fullPath = path.posix.join(resolvedDir, entry.name);
       try {
-        const st = await fs.lstat(fullPath);
+        const st = await fs.lstat(toFs(fullPath));
         entries.push({
           name: entry.name,
           path: fullPath,
@@ -307,10 +334,7 @@ export class LocalTransport implements SshTransport {
     const resolvedFile = await this.resolveAllowedRealpath(device, remotePath);
     let handle: fs.FileHandle;
     try {
-      handle = await fs.open(
-        resolvedFile,
-        fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
-      );
+      handle = await fs.open(toFs(resolvedFile), localReadFlags());
     } catch (err) {
       throw mapFsError(err, resolvedFile);
     }
@@ -379,7 +403,7 @@ export class LocalTransport implements SshTransport {
     }
 
     const resolvedParent = await this.resolveAllowedRealpath(device, parentDir, 'PARENT_NOT_FOUND');
-    const parentStats = await fs.stat(resolvedParent);
+    const parentStats = await fs.stat(toFs(resolvedParent));
     if (!parentStats.isDirectory()) {
       throw new SecurityError('NOT_A_DIRECTORY', `Parent is not a directory: ${resolvedParent}`, 400);
     }
@@ -389,14 +413,14 @@ export class LocalTransport implements SshTransport {
     let finalPath = targetPath;
 
     try {
-      const existingStat = await fs.lstat(targetPath);
+      const existingStat = await fs.lstat(toFs(targetPath));
       if (existingStat.isDirectory()) {
         throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${validated}`, 400);
       }
       if (existingStat.isSymbolicLink()) {
         let resolvedExisting: string;
         try {
-          resolvedExisting = await fs.realpath(targetPath);
+          resolvedExisting = fromFs(await fs.realpath(toFs(targetPath)));
         } catch {
           throw new SecurityError(
             'PATH_OUTSIDE_ROOT',
@@ -405,7 +429,7 @@ export class LocalTransport implements SshTransport {
           );
         }
         finalPath = validateRemotePath(resolvedExisting, resolvedRoots);
-        const targetStat = await fs.stat(finalPath);
+        const targetStat = await fs.stat(toFs(finalPath));
         if (targetStat.isDirectory()) {
           throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${validated}`, 400);
         }
@@ -420,9 +444,7 @@ export class LocalTransport implements SshTransport {
       }
     }
 
-    const flags =
-      fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_TRUNC | fsConstants.O_NOFOLLOW;
-    const handle = await fs.open(finalPath, flags, 0o644);
+    const handle = await fs.open(toFs(finalPath), localWriteFlags(), 0o644);
     try {
       await handle.writeFile(data);
     } finally {
@@ -474,11 +496,11 @@ export class LocalTransport implements SshTransport {
     const args = ['new-session', '-d', '-A', '-s', validName];
     if (cwd !== undefined) {
       const resolvedCwd = await this.resolveAllowedRealpath(device, cwd);
-      const st = await fs.stat(resolvedCwd);
+      const st = await fs.stat(toFs(resolvedCwd));
       if (!st.isDirectory()) {
         throw new SecurityError('NOT_A_DIRECTORY', `cwd is not a directory: ${resolvedCwd}`, 400);
       }
-      args.push('-c', resolvedCwd);
+      args.push('-c', toFs(resolvedCwd));
     }
 
     const res = await runExecFile(tmuxBin, args, {

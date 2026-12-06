@@ -21,20 +21,22 @@ auth:
   # allowAllTailnetUsers: false
 
 devices:
-  # Primary always-on macOS hub, managed locally without SSH.
-  # Tailscale SSH server support on macOS depends on the install variant and is often disabled,
-  # so transport: local uses child_process.execFile (no shell), fs/realpath file access, and local tmux.
-  # Run `brew install tmux` on the Mac if you enable `sessions`.
+  # The hub itself, managed locally without SSH. This host is wherever the local
+  # model and MCP server run (macOS, Linux, or Windows). Replace the MagicDNS name.
+  # transport: local uses child_process.execFile (no shell) and fs/realpath file access.
+  # sessions need local tmux + python3 on macOS (`brew install tmux`) and Linux
+  # (`sudo apt install tmux` or the distro package). Native Windows hubs support
+  # exec and files; omit sessions or attach them on a POSIX host / WSL.
+  # Windows allowedRoots may be `~/` or `C:\Users\you\models`; they are stored as /C:/...
   my-macbook.tailnet-name.ts.net:
-    displayName: "macOS Hub (Local)"
+    displayName: "Local Hub"
     transport: local
     tags:
-      - macos
       - hub
     # Permitted operations:
     # - exec: run argv commands via child_process.execFile (no shell)
     # - files-read / files-write: read/write files inside allowedRoots with realpath checks
-    # - sessions: resumable local tmux terminal sessions (requires `brew install tmux`)
+    # - sessions: resumable local tmux terminal sessions (POSIX hubs only)
     allowedOps:
       - exec
       - files-read

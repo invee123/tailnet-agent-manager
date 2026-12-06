@@ -4,17 +4,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { SecurityError } from '@tailnet-console/shared';
+import {
+  localExecSearchDirs,
+  localPtyUnavailableMessage,
+  tmuxMissingMessage,
+} from '../platform/local-paths.js';
 import type { PtyChannel } from './transport.js';
-
-const STANDARD_MACOS_PATHS = [
-  '/opt/homebrew/bin',
-  '/usr/local/bin',
-  '/usr/bin',
-  '/bin',
-  '/usr/sbin',
-  '/sbin',
-  path.join(os.homedir(), '.local', 'bin'),
-];
 
 const SAFE_LOCAL_ENV_KEYS = new Set([
   'HOME',
@@ -29,6 +24,31 @@ const SAFE_LOCAL_ENV_KEYS = new Set([
   'EDITOR',
   'VISUAL',
 ]);
+
+const WINDOWS_LOCAL_ENV_KEYS = new Set([
+  'APPDATA',
+  'COMSPEC',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'LOCALAPPDATA',
+  'PATHEXT',
+  'PROGRAMDATA',
+  'PROGRAMFILES',
+  'PROGRAMW6432',
+  'PUBLIC',
+  'SYSTEMROOT',
+  'USERDOMAIN',
+  'USERNAME',
+  'USERPROFILE',
+  'WINDIR',
+]);
+
+function isSafeLocalEnvKey(key: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (SAFE_LOCAL_ENV_KEYS.has(key) || key.startsWith('LC_') || key.startsWith('XDG_')) {
+    return true;
+  }
+  return platform === 'win32' && WINDOWS_LOCAL_ENV_KEYS.has(key.toUpperCase());
+}
 
 const TMUX_CANDIDATES = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'];
 const PYTHON3_CANDIDATES = ['/usr/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3'];
@@ -172,7 +192,7 @@ export function buildLocalExecEnv(baseEnv: NodeJS.ProcessEnv = process.env): Nod
   const existing = (baseEnv.PATH ?? '').split(path.delimiter).filter(Boolean);
   const merged: string[] = [];
   const seen = new Set<string>();
-  for (const dir of [...STANDARD_MACOS_PATHS, ...existing]) {
+  for (const dir of [...localExecSearchDirs(process.platform, os.homedir(), baseEnv), ...existing]) {
     if (!seen.has(dir)) {
       seen.add(dir);
       merged.push(dir);
@@ -183,7 +203,7 @@ export function buildLocalExecEnv(baseEnv: NodeJS.ProcessEnv = process.env): Nod
   };
   for (const [key, value] of Object.entries(baseEnv)) {
     if (value === undefined || key === 'PATH') continue;
-    if (SAFE_LOCAL_ENV_KEYS.has(key) || key.startsWith('LC_') || key.startsWith('XDG_')) {
+    if (isSafeLocalEnvKey(key)) {
       sanitizedEnv[key] = value;
     }
   }
@@ -227,7 +247,7 @@ export async function resolveTmuxBinary(overridePath?: string): Promise<string> 
   if (explicit) {
     const resolved = await resolveExecutable(explicit);
     if (resolved) return resolved;
-    throw new SecurityError('TMUX_NOT_FOUND', 'tmux not found; install with `brew install tmux`', 503);
+    throw new SecurityError('TMUX_NOT_FOUND', tmuxMissingMessage(), 503);
   }
   for (const candidate of TMUX_CANDIDATES) {
     if (await isExecutableFile(candidate)) {
@@ -236,7 +256,7 @@ export async function resolveTmuxBinary(overridePath?: string): Promise<string> 
   }
   const resolved = await resolveExecutable('tmux', TMUX_CANDIDATES);
   if (resolved) return resolved;
-  throw new SecurityError('TMUX_NOT_FOUND', 'tmux not found; install with `brew install tmux`', 503);
+  throw new SecurityError('TMUX_NOT_FOUND', tmuxMissingMessage(), 503);
 }
 
 export async function spawnLocalPty(
@@ -245,6 +265,10 @@ export async function spawnLocalPty(
   rows: number,
   options?: { env?: NodeJS.ProcessEnv; pythonBin?: string },
 ): Promise<PtyChannel> {
+  if (process.platform === 'win32') {
+    throw new SecurityError('LOCAL_PTY_UNAVAILABLE', localPtyUnavailableMessage(), 503);
+  }
+
   let pythonBin: string | null = null;
   if (options?.pythonBin) {
     pythonBin = await resolveExecutable(options.pythonBin);
@@ -262,7 +286,7 @@ export async function spawnLocalPty(
   if (!pythonBin) {
     throw new SecurityError(
       'LOCAL_PTY_UNAVAILABLE',
-      'python3 not found for local PTY allocation',
+      localPtyUnavailableMessage(),
       503,
     );
   }

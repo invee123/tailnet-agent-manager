@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { type DeviceSummary, SecurityError } from '@tailnet-console/shared';
 import { parseDevicesInventoryYaml } from '../src/config/devices.js';
 import { loadBackendEnv } from '../src/config/env.js';
+import { tmuxMissingMessage } from '../src/platform/local-paths.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
 import { spawnLocalPty } from '../src/ssh/local-pty.js';
 import { LocalTransport } from '../src/ssh/local-transport.js';
@@ -195,7 +196,7 @@ devices:
           err instanceof SecurityError &&
           err.code === 'TMUX_NOT_FOUND' &&
           err.statusCode === 503 &&
-          err.message.includes('brew install tmux')
+          err.message === tmuxMissingMessage()
         );
       });
     }
