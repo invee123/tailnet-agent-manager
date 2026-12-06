@@ -1,7 +1,12 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { SecurityError, validateBindAddress } from '@tailnet-console/shared';
+import { SecurityError, type TailscaleIdentity, validateBindAddress } from '@tailnet-console/shared';
 import { AuditLogger } from './audit/audit-logger.js';
+import {
+  collectLocalHubHostnames,
+  validateHostHeader,
+  validateRequestOrigin,
+} from './auth/request-guard.js';
 import {
   createLocalApiConfigFromEnv,
   normalizeSocketIp,
@@ -74,6 +79,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
             connectTimeoutMs: options.inventory.defaults.connectTimeoutMs,
             hostKeyChecking: options.env.hostKeyChecking,
             privateKeyPath: options.env.sshPrivateKeyPath,
+            localApiClient,
           }),
           local: new LocalTransport({
             defaultTimeoutMs: options.inventory.defaults.commandTimeoutMs,
@@ -82,6 +88,7 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
 
   const context: BackendContext = {
     authMode: options.env.authMode,
+    boundHost: bindHost,
     inventory: inventoryStore.inventory,
     inventoryStore,
     registrationStore,
@@ -156,9 +163,18 @@ async function handleHttpRequest(
   const requestId = createRequestId();
   const url = new URL(req.url ?? '/', 'http://localhost');
   const method = req.method ?? 'GET';
+  let identity: TailscaleIdentity | undefined;
 
   try {
-    const identity = await ctx.authenticator.authenticate(req);
+    const normalizedHost = validateHostHeader(req, {
+      boundHost: ctx.boundHost,
+      authMode: ctx.authMode,
+      allowedHostnames: collectLocalHubHostnames(ctx.inventory.devices.values()),
+    });
+    validateRequestOrigin(req, normalizedHost, {
+      isApi: url.pathname.startsWith('/api/'),
+    });
+    identity = await ctx.authenticator.authenticate(req);
     const matched = router.match(method, url.pathname);
     if (matched) {
       await matched.handler(ctx, {
@@ -181,12 +197,18 @@ async function handleHttpRequest(
       error: { code: 'NOT_FOUND', message: `Route ${method} ${url.pathname} not found`, requestId },
     });
   } catch (err) {
-    if (err instanceof SecurityError && (err.code.startsWith('AUTH_') || err.statusCode === 401 || err.statusCode === 403)) {
+    const isPreRouteGuardError =
+      err instanceof SecurityError &&
+      (err.code.startsWith('AUTH_') ||
+        err.code.startsWith('CSRF_') ||
+        err.code.startsWith('HOST_') ||
+        err.code === 'INVALID_HOST');
+    if (isPreRouteGuardError) {
       await ctx.audit.record({
         ts: new Date().toISOString(),
         requestId,
-        actor: 'unauthenticated',
-        actorNode: '',
+        actor: identity?.loginName ?? 'unauthenticated',
+        actorNode: identity?.nodeName ?? '',
         remoteIp: normalizeSocketIp(req.socket.remoteAddress),
         device: '*',
         op: 'auth',

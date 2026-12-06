@@ -40,6 +40,8 @@ services:
       AUDIT_LOG_PATH: "/var/log/tailnet-console/audit.jsonl"
     volumes:
       - ./config/devices.yaml:/app/config/devices.yaml:ro
+      # Note: on Linux, mounting a Unix socket `:ro` only protects the directory entry,
+      # not connect()/write() over the socket. This container has full LocalAPI access.
       - /var/run/tailscale/tailscaled.sock:/var/run/tailscale/tailscaled.sock:ro
       - ./logs:/var/log/tailnet-console
 

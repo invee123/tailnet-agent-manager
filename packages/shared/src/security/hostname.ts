@@ -1,7 +1,7 @@
 import { SecurityError } from '../errors.js';
 
 const MAGICDNS_HOSTNAME_RE =
-  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/;
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.ts\.net$/;
 
 const SSH_USERNAME_RE = /^[a-zA-Z0-9._-]{1,64}$/;
 

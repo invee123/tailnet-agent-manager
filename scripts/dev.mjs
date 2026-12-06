@@ -6,6 +6,8 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const defaultDevices = path.join(rootDir, 'config/devices.yaml');
 const exampleDevices = path.join(rootDir, 'config/devices.yaml.example');
+const devStateDir = path.join(rootDir, '.test-tmp/dev');
+const devDevicesCopy = path.join(devStateDir, 'devices.yaml');
 
 const env = {
   ...process.env,
@@ -15,8 +17,13 @@ const env = {
 };
 
 if (!env.DEVICES_CONFIG_PATH && !fs.existsSync(defaultDevices)) {
-  env.DEVICES_CONFIG_PATH = exampleDevices;
-  console.log('[dev] config/devices.yaml not found; using config/devices.yaml.example with mock SSH');
+  fs.mkdirSync(devStateDir, { recursive: true });
+  if (!fs.existsSync(devDevicesCopy)) {
+    fs.copyFileSync(exampleDevices, devDevicesCopy);
+  }
+  env.DEVICES_CONFIG_PATH = devDevicesCopy;
+  env.PENDING_DEVICES_PATH = env.PENDING_DEVICES_PATH ?? path.join(devStateDir, 'pending-devices.json');
+  console.log('[dev] config/devices.yaml not found; using .test-tmp/dev/devices.yaml copy with mock SSH');
 }
 
 const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';

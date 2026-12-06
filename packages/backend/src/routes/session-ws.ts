@@ -6,17 +6,33 @@ import {
   clampTerminalSize,
   parseTerminalClientMessage,
   SecurityError,
+  type TailscaleIdentity,
   type TerminalServerMessage,
   validateSessionName,
 } from '@tailnet-console/shared';
+import {
+  collectLocalHubHostnames,
+  validateHostHeader,
+  validateRequestOrigin,
+} from '../auth/request-guard.js';
 import { type BackendContext, createRequestId } from '../router.js';
 import { normalizeSocketIp } from '../auth/tailscale-whois.js';
 import { requireDevice } from './helpers.js';
 
 const WS_SESSION_PATTERN = /^\/api\/devices\/([^/]+)\/sessions\/([^/]+)\/ws$/;
+const MAX_CONCURRENT_WS_SESSIONS = 32;
 
 function writeHttpRejection(socket: Duplex, statusCode: number, message: string): void {
-  const reason = statusCode === 401 ? 'Unauthorized' : statusCode === 403 ? 'Forbidden' : statusCode === 404 ? 'Not Found' : 'Bad Request';
+  const reasonMap: Record<number, string> = {
+    400: 'Bad Request',
+    401: 'Unauthorized',
+    403: 'Forbidden',
+    404: 'Not Found',
+    415: 'Unsupported Media Type',
+    429: 'Too Many Requests',
+    500: 'Internal Server Error',
+  };
+  const reason = reasonMap[statusCode] ?? 'Bad Request';
   socket.write(
     `HTTP/1.1 ${statusCode} ${reason}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n${message}\n`,
   );
@@ -34,6 +50,7 @@ export function attachSessionWebSocketHandler(
   ctx: BackendContext,
 ): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  let reservedSessions = 0;
 
   server.on('upgrade', (req, socket, head) => {
     void (async () => {
@@ -45,22 +62,60 @@ export function attachSessionWebSocketHandler(
         return;
       }
 
-      const rawDevice = decodeURIComponent(match[1] ?? '');
-      const rawSession = decodeURIComponent(match[2] ?? '');
+      const rawDeviceEnc = match[1] ?? '';
+      const rawSessionEnc = match[2] ?? '';
+      let rawDevice = rawDeviceEnc;
+      let rawSession = rawSessionEnc;
+      let identity: TailscaleIdentity | undefined;
+      let releaseReservation = (): void => {};
 
       try {
-        const identity = await ctx.authenticator.authenticate(req);
+        try {
+          rawDevice = decodeURIComponent(rawDeviceEnc);
+          rawSession = decodeURIComponent(rawSessionEnc);
+        } catch (err) {
+          if (err instanceof URIError) {
+            throw new SecurityError('INVALID_URI', 'Malformed percent-encoding in WebSocket path', 400);
+          }
+          throw err;
+        }
+
+        if (wss.clients.size + reservedSessions >= MAX_CONCURRENT_WS_SESSIONS) {
+          throw new SecurityError(
+            'TOO_MANY_SESSIONS',
+            'Too many concurrent terminal WebSocket connections',
+            429,
+          );
+        }
+        reservedSessions += 1;
+        let reservationHeld = true;
+        releaseReservation = () => {
+          if (!reservationHeld) return;
+          reservationHeld = false;
+          reservedSessions -= 1;
+        };
+
+        const normalizedHost = validateHostHeader(req, {
+          boundHost: ctx.boundHost,
+          authMode: ctx.authMode,
+          allowedHostnames: collectLocalHubHostnames(ctx.inventory.devices.values()),
+        });
+        validateRequestOrigin(req, normalizedHost, { isWebSocket: true });
+
+        identity = await ctx.authenticator.authenticate(req);
         const device = requireDevice(ctx, rawDevice);
         assertDeviceOpAllowed(device, 'sessions');
         const session = validateSessionName(rawSession);
         const colsParam = Number(url.searchParams.get('cols') ?? '100');
         const rowsParam = Number(url.searchParams.get('rows') ?? '30');
         const size = clampTerminalSize(colsParam, rowsParam);
+        const verifiedIdentity = identity;
 
         wss.handleUpgrade(req, socket, head, (ws) => {
+          releaseReservation();
           void handleTerminalSocket(ws, ctx, {
             requestId,
-            identity,
+            identity: verifiedIdentity,
             device,
             session,
             cols: size.cols,
@@ -68,13 +123,14 @@ export function attachSessionWebSocketHandler(
           });
         });
       } catch (err) {
+        releaseReservation();
         const statusCode = err instanceof SecurityError ? err.statusCode : 500;
-        const message = err instanceof Error ? err.message : 'Upgrade rejected';
+        const message = err instanceof SecurityError ? err.message : 'Upgrade rejected';
         await ctx.audit.record({
           ts: new Date().toISOString(),
           requestId,
-          actor: 'unauthenticated',
-          actorNode: '',
+          actor: identity?.loginName ?? 'unauthenticated',
+          actorNode: identity?.nodeName ?? '',
           remoteIp: normalizeSocketIp(req.socket.remoteAddress),
           device: rawDevice || '*',
           op: 'sessions',
@@ -82,7 +138,7 @@ export function attachSessionWebSocketHandler(
           target: rawSession || '*',
           outcome: 'deny',
           statusCode,
-          error: message,
+          error: err instanceof Error ? err.message : message,
         });
         writeHttpRejection(socket, statusCode, message);
       }
@@ -137,7 +193,8 @@ async function handleTerminalSocket(
 
     pty.onData((chunk) => sendWsMessage(ws, { type: 'output', data: chunk }));
     pty.onError((err) => {
-      sendWsMessage(ws, { type: 'error', message: err.message });
+      const message = err instanceof SecurityError ? err.message : 'Terminal session error';
+      sendWsMessage(ws, { type: 'error', message });
       ws.close(1011, 'PTY error');
     });
     pty.onExit((code, signal) => {
@@ -180,7 +237,9 @@ async function handleTerminalSocket(
       });
     });
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Failed to open remote tmux session';
+    const message =
+      err instanceof SecurityError ? err.message : 'Failed to open remote terminal session';
+    const auditError = err instanceof Error ? err.message : message;
     await ctx.audit.record({
       ts: new Date().toISOString(),
       requestId: opts.requestId,
@@ -193,7 +252,7 @@ async function handleTerminalSocket(
       target: opts.session,
       outcome: 'error',
       durationMs: Date.now() - attachedAt,
-      error: message,
+      error: auditError,
     });
     sendWsMessage(ws, { type: 'error', message });
     ws.close(1011, 'Attach failed');

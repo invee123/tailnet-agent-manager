@@ -254,7 +254,7 @@ You have access to the `tailnet-console` MCP server to inspect and manage Tailsc
 
 - **Linux (`transport: ssh`):** Tailscale SSH or OpenSSH + SFTP + `tmux` (supports `exec`, `files-read`, `files-write`, `sessions`).
 - **Remote macOS (`transport: ssh`):** Enable Remote Login or Tailscale SSH, enable **"Allow full disk access for remote users"** if accessing `Documents`/`Desktop`/`Downloads`, and install `tmux` (`brew install tmux`).
-- **Windows (`transport: ssh`):** OpenSSH Server or WSL SSH; SFTP `allowedRoots` use `/C:/Users/...`. Omit `sessions` from `allowedOps` for native Windows OpenSSH (POSIX `tmux` requires WSL/POSIX).
+- **Windows (`transport: ssh`):** OpenSSH Server or WSL SSH; SFTP `allowedRoots` use `/C:/Users/...` (backslashes forbidden). Omit `exec` and `sessions` from `allowedOps` for native Windows `cmd.exe` OpenSSH (`exec` POSIX quoting and `tmux` require WSL/POSIX).
 
 ### Enrolling a Managed Node
 
@@ -272,7 +272,7 @@ Then verify and approve the pending node from the Hub UI (**Pending Remote Appro
 | Symptom / Error | Likely Cause | Fix |
 | --- | --- | --- |
 | `403 AUTH_NON_TAILNET_CALLER` | Request arrived via `127.0.0.1`, LAN IP, or an SSH tunnel/reverse proxy while backend is in `tailscale-whois` mode | Point `TAILNET_CONSOLE_URL` directly at `http://<hub-tailnet-ip>:8420` over Tailscale WireGuard |
-| `403 AUTH_USER_NOT_ALLOWED` / `AUTH_TAG_NOT_ALLOWED` | Caller's Tailscale user or node tags are not permitted in `devices.yaml` | Add the caller's login email to `auth.allowedUsers` or tag to `auth.allowedTags` on the hub |
+| `403 AUTH_USER_NOT_ALLOWED` / `AUTH_TAG_NOT_ALLOWED` / `AUTH_NODE_NOT_ALLOWED` / `AUTH_POLICY_EMPTY` | Caller's Tailscale user, tags, or node are not permitted in `devices.yaml` (or all allowlists are empty) | Add the caller's login email to `auth.allowedUsers`, tag to `auth.allowedTags`, or node to `auth.allowedNodes` on the hub |
 | `403` `allowedOps` or `allowedRoots` error | Target device lacks the op or path is outside configured canonical roots | Update the device's `allowedOps` / `allowedRoots` on the hub (or edit `devices.yaml` for `transport: local`) |
 | `run-command` times out around 35s | Long-running command exceeded the MCP HTTP client timeout | Use `start-session` + `attach-session` (`tmux`) instead |
 | `tmux` not found on hub or remote Mac | Homebrew `tmux` is not installed | Run `brew install tmux` on the target Mac |

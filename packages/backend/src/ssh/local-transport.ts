@@ -22,6 +22,26 @@ import type {
   WriteFileBytesResult,
 } from './transport.js';
 
+function assertWritableRegularFile(
+  st: { isFile(): boolean; nlink: number },
+  displayPath: string,
+): void {
+  if (!st.isFile()) {
+    throw new SecurityError(
+      'PATH_NOT_REGULAR_FILE',
+      `Cannot write non-regular file: ${displayPath}`,
+      400,
+    );
+  }
+  if (st.nlink > 1) {
+    throw new SecurityError(
+      'PATH_HARDLINK_FORBIDDEN',
+      `Refusing to write through a hard link: ${displayPath}`,
+      403,
+    );
+  }
+}
+
 const MAX_EXEC_OUTPUT_BYTES = 1024 * 1024;
 const MAX_READ_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_WRITE_FILE_BYTES = 25 * 1024 * 1024;
@@ -285,34 +305,57 @@ export class LocalTransport implements SshTransport {
 
   async readFile(device: DeviceSummary, remotePath: string): Promise<ReadFileBytesResult> {
     const resolvedFile = await this.resolveAllowedRealpath(device, remotePath);
-    let stats;
+    let handle: fs.FileHandle;
     try {
-      stats = await fs.stat(resolvedFile);
+      handle = await fs.open(
+        resolvedFile,
+        fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK,
+      );
     } catch (err) {
       throw mapFsError(err, resolvedFile);
     }
 
-    if (stats.isDirectory()) {
-      throw new SecurityError('PATH_IS_DIRECTORY', `Cannot read directory as file: ${resolvedFile}`, 400);
-    }
-    if (stats.size > MAX_READ_FILE_BYTES) {
-      throw new SecurityError(
-        'FILE_TOO_LARGE',
-        `File "${resolvedFile}" exceeds ${MAX_READ_FILE_BYTES} bytes limit`,
-        413,
-      );
-    }
+    try {
+      const stats = await handle.stat();
+      if (stats.isDirectory()) {
+        throw new SecurityError('PATH_IS_DIRECTORY', `Cannot read directory as file: ${resolvedFile}`, 400);
+      }
+      if (!stats.isFile()) {
+        throw new SecurityError(
+          'PATH_NOT_REGULAR_FILE',
+          `Cannot read non-regular file: ${resolvedFile}`,
+          400,
+        );
+      }
+      if (stats.size > MAX_READ_FILE_BYTES) {
+        throw new SecurityError(
+          'FILE_TOO_LARGE',
+          `File "${resolvedFile}" exceeds ${MAX_READ_FILE_BYTES} bytes limit`,
+          413,
+        );
+      }
 
-    const bytes = await fs.readFile(resolvedFile);
-    if (bytes.length > MAX_READ_FILE_BYTES) {
-      throw new SecurityError('FILE_TOO_LARGE', 'File read exceeded size limit', 413);
-    }
+      const chunks: Buffer[] = [];
+      let total = 0;
+      const chunkBuf = Buffer.allocUnsafe(64 * 1024);
+      while (true) {
+        const { bytesRead } = await handle.read(chunkBuf, 0, chunkBuf.length, null);
+        if (bytesRead === 0) break;
+        total += bytesRead;
+        if (total > MAX_READ_FILE_BYTES) {
+          throw new SecurityError('FILE_TOO_LARGE', 'File read exceeded size limit', 413);
+        }
+        chunks.push(Buffer.from(chunkBuf.subarray(0, bytesRead)));
+      }
 
-    return {
-      path: resolvedFile,
-      bytes,
-      mtimeMs: stats.mtimeMs,
-    };
+      return {
+        path: resolvedFile,
+        bytes: Buffer.concat(chunks, total),
+        mtimeMs: stats.mtimeMs,
+      };
+    } finally {
+      await handle.close();
+    }
   }
 
   async writeFile(
@@ -366,6 +409,9 @@ export class LocalTransport implements SshTransport {
         if (targetStat.isDirectory()) {
           throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${validated}`, 400);
         }
+        assertWritableRegularFile(targetStat, validated);
+      } else {
+        assertWritableRegularFile(existingStat, validated);
       }
     } catch (err) {
       if (err instanceof SecurityError) throw err;

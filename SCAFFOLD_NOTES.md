@@ -16,7 +16,7 @@
 
 ## (c) Stubbed / TODO
 
-1. **SSH Host Key Pinning (`SSH_HOST_KEY_CHECKING`):** Default `disabled-tailscale` uses `hostVerifier: () => true` in `packages/backend/src/ssh/ssh2-transport.ts` because Tailscale WireGuard authenticates peer nodes at the network layer. Setting `SSH_HOST_KEY_CHECKING=strict` intentionally fails closed (`501`) until `tailscaled` LocalAPI `/localapi/v0/status` (`Peer.SSH_HostKeys`) or `known_hosts` verification is implemented.
+1. **SSH Host Key Pinning (`SSH_HOST_KEY_CHECKING`):** `strict` verifies the peer key against Tailscale LocalAPI `/localapi/v0/status` `sshHostKeys` (SHA-256) in `packages/backend/src/ssh/ssh2-transport.ts`. The code default remains `disabled-tailscale` (`hostVerifier: () => true`) because Tailscale WireGuard already authenticates the peer; `deploy/tailnet-console.env.example` opts into `strict`.
 2. **Tailscale SSH Check-Mode Prompts:** Interactive Tailscale SSH check-mode re-authentication URLs/banners are not yet forwarded to the frontend UI or MCP responses.
 3. **Offline Dev/Test Modes:** `TAILNET_CONSOLE_AUTH_MODE=local-dev` (loopback-only bypass) and `TAILNET_CONSOLE_SSH_MODE=mock` (in-memory filesystem + simulated `tmux` PTY) are dev/test stubs and must remain disabled in production deployments.
 4. **Optional `tsnet` Standalone Node:** No embedded `tsnet` binary exists; Docker Compose provides a commented Tailscale sidecar alternative on Linux if host networking / host `tailscaled.sock` is unavailable.

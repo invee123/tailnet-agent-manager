@@ -1,7 +1,7 @@
 {
   "name": "tailnet-console",
   "private": true,
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Tailscale-native web terminal (tmux + xterm.js), SFTP file browser, and MCP control plane",
   "type": "module",
   "engines": {

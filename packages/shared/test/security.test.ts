@@ -20,11 +20,16 @@ describe('validateRemotePath', () => {
     assert.equal(validateRemotePath('/home/alice/', roots), '/home/alice');
   });
 
-  it('rejects relative paths, NUL bytes, and traversal', () => {
+  it('rejects relative paths, NUL bytes, backslashes, and traversal', () => {
     assert.throws(() => validateRemotePath('home/alice/file', roots), SecurityError);
     assert.throws(() => validateRemotePath('/home/alice/../etc/passwd', roots), SecurityError);
     assert.throws(() => validateRemotePath('/home/alice/foo\0bar', roots), SecurityError);
     assert.throws(() => validateRemotePath('/home/alice/\nfoo', roots), SecurityError);
+    assert.throws(() => validateRemotePath('/home/alice\\foo', roots), SecurityError);
+    assert.throws(
+      () => validateRemotePath('/C:/Users/alice/..\\..\\Windows\\win.ini', ['/C:/Users/alice']),
+      SecurityError,
+    );
   });
 
   it('rejects prefix-matching siblings outside allowedRoots', () => {
@@ -113,10 +118,15 @@ describe('validateMagicDnsHostname & validateSshUsername', () => {
       validateMagicDnsHostname('  Linux-Box.Tailnet-Name.ts.net. '),
       'linux-box.tailnet-name.ts.net',
     );
+    assert.equal(validateMagicDnsHostname('h.ts.net'), 'h.ts.net');
   });
 
-  it('rejects single-label, whitespace, and malformed hostnames', () => {
+  it('rejects non-ts.net, IP addresses, single-label, whitespace, and malformed hostnames', () => {
     assert.throws(() => validateMagicDnsHostname('localhost'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('ts.net'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('example.com'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('169.254.169.254'), SecurityError);
+    assert.throws(() => validateMagicDnsHostname('127.0.0.1'), SecurityError);
     assert.throws(() => validateMagicDnsHostname('bad host.ts.net'), SecurityError);
     assert.throws(() => validateMagicDnsHostname('-bad.ts.net'), SecurityError);
     assert.throws(() => validateMagicDnsHostname(''), SecurityError);

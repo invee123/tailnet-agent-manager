@@ -3,17 +3,18 @@
 FROM node:24-slim AS builder
 
 WORKDIR /app
-COPY package.json tsconfig.base.json ./
+COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/shared/package.json packages/shared/tsconfig.json ./packages/shared/
 COPY packages/backend/package.json packages/backend/tsconfig.json ./packages/backend/
 COPY packages/frontend/package.json packages/frontend/tsconfig.json ./packages/frontend/
 COPY packages/mcp/package.json packages/mcp/tsconfig.json ./packages/mcp/
 
-RUN npm install
+RUN npm ci
 
 COPY packages/shared/src ./packages/shared/src
 COPY packages/backend/src ./packages/backend/src
 COPY packages/frontend/index.html packages/frontend/vite.config.ts ./packages/frontend/
+COPY packages/frontend/public ./packages/frontend/public
 COPY packages/frontend/src ./packages/frontend/src
 COPY packages/mcp/src ./packages/mcp/src
 

@@ -4,6 +4,7 @@ import {
   SecurityError,
   validateRemotePath,
 } from '@tailnet-console/shared';
+import { assertContentType } from '../auth/request-guard.js';
 import { type HttpRouter, readJsonBody, readRawBody, sendJson } from '../router.js';
 import { requireDevice, runAuditedDeviceOp } from './helpers.js';
 
@@ -119,6 +120,7 @@ export function registerFileRoutes(router: HttpRouter): void {
       reqCtx,
       { device, op: 'files-write', action: 'upload-file', target: rawPath || '<empty>' },
       async () => {
+        assertContentType(reqCtx.req, 'application/octet-stream');
         const validated = validateRemotePath(rawPath, device.allowedRoots);
         const bytes = await readRawBody(reqCtx.req, MAX_UPLOAD_BYTES);
         const written = await ctx.transport.writeFile(device, validated, bytes);

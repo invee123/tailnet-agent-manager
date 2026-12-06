@@ -148,12 +148,26 @@ export class TailscaleAuthenticator {
 
     const loginName = whois.UserProfile?.LoginName?.trim() || '';
     const displayName = whois.UserProfile?.DisplayName?.trim() || loginName;
-    const nodeName = whois.Node?.Name?.replace(/\.$/, '') || '';
+    const nodeName = whois.Node?.Name?.trim().replace(/\.$/, '').toLowerCase() || '';
     const nodeId = whois.Node?.StableID || '';
     const tags = Array.isArray(whois.Node?.Tags) ? whois.Node.Tags : [];
 
     if (!loginName && tags.length === 0) {
       throw new SecurityError('AUTH_IDENTITY_EMPTY', 'Tailscale WhoIs returned no user or tag identity', 401);
+    }
+
+    const allowedNodes = this.policy.allowedNodes ?? [];
+    if (
+      this.policy.allowedUsers.length === 0 &&
+      this.policy.allowedTags.length === 0 &&
+      allowedNodes.length === 0 &&
+      !this.policy.allowAllTailnetUsers
+    ) {
+      throw new SecurityError(
+        'AUTH_POLICY_EMPTY',
+        'No auth.allowedUsers, auth.allowedTags, or auth.allowedNodes configured in devices.yaml; configure an allowlist or explicitly set auth.allowAllTailnetUsers: true',
+        403,
+      );
     }
 
     if (this.policy.allowedUsers.length > 0 && !this.policy.allowedUsers.includes(loginName)) {
@@ -171,6 +185,14 @@ export class TailscaleAuthenticator {
       throw new SecurityError(
         'AUTH_TAG_NOT_ALLOWED',
         `Caller node "${nodeName || remoteIp}" lacks required tag from auth.allowedTags`,
+        403,
+      );
+    }
+
+    if (allowedNodes.length > 0 && (!nodeName || !allowedNodes.includes(nodeName))) {
+      throw new SecurityError(
+        'AUTH_NODE_NOT_ALLOWED',
+        `Caller node "${nodeName || remoteIp}" is not in auth.allowedNodes`,
         403,
       );
     }

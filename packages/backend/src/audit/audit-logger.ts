@@ -10,16 +10,17 @@ export class AuditLogger {
 
   record(event: AuditEvent): Promise<void> {
     const line = `${JSON.stringify(event)}\n`;
-    this.queue = this.queue.then(async () => {
+    const next = this.queue.then(async () => {
       if (!this.dirReady) {
         await fs.mkdir(path.dirname(this.filePath), { recursive: true, mode: 0o700 });
         this.dirReady = true;
       }
       await fs.appendFile(this.filePath, line, { encoding: 'utf8', flag: 'a', mode: 0o600 });
     });
-    return this.queue.catch((err) => {
+    this.queue = next.catch((err) => {
       console.error('[audit] failed to append audit event:', err);
     });
+    return this.queue;
   }
 
   async flush(): Promise<void> {

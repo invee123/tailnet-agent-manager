@@ -70,13 +70,18 @@ async function dispatchThroughHttpServer(
     remoteAddress: string;
     remotePort: number;
     body?: unknown;
+    headers?: Record<string, string>;
   },
 ): Promise<{ statusCode: number; json: Record<string, unknown> }> {
   const payload = opts.body === undefined ? '' : JSON.stringify(opts.body);
   const req = Readable.from(payload ? [Buffer.from(payload, 'utf8')] : []) as unknown as http.IncomingMessage;
   req.method = opts.method;
   req.url = opts.url;
-  req.headers = payload ? { 'content-type': 'application/json' } : {};
+  req.headers = {
+    host: '100.64.0.1:8420',
+    ...(payload ? { 'content-type': 'application/json' } : {}),
+    ...(opts.headers ?? {}),
+  };
   (req as unknown as { socket: { remoteAddress: string; remotePort: number } }).socket = {
     remoteAddress: opts.remoteAddress,
     remotePort: opts.remotePort,

@@ -7,6 +7,13 @@ function normalizeAbsolutePosixPath(rawPath: string): string {
   if (rawPath.includes('\0') || rawPath.includes('\r') || rawPath.includes('\n')) {
     throw new SecurityError('PATH_CONTROL_CHAR', 'Remote path contains forbidden control characters', 400);
   }
+  if (rawPath.includes('\\')) {
+    throw new SecurityError(
+      'PATH_BACKSLASH_FORBIDDEN',
+      'Remote path must use POSIX forward slashes ("/") and must not contain backslashes',
+      400,
+    );
+  }
   if (!rawPath.startsWith('/')) {
     throw new SecurityError('PATH_NOT_ABSOLUTE', `Remote path must be absolute: ${rawPath}`, 400);
   }

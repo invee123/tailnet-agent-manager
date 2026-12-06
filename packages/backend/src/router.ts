@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import http from 'node:http';
 import { SecurityError, type TailscaleIdentity } from '@tailnet-console/shared';
 import type { AuditLogger } from './audit/audit-logger.js';
+import { assertContentType } from './auth/request-guard.js';
 import type { TailscaleLocalApiClient, TailscaleAuthenticator } from './auth/tailscale-whois.js';
 import type { DevicesInventory } from './config/devices.js';
 import type { AuthMode } from './config/env.js';
@@ -11,6 +12,7 @@ import type { SshTransport } from './ssh/transport.js';
 
 export interface BackendContext {
   authMode: AuthMode;
+  boundHost: string;
   inventory: DevicesInventory;
   inventoryStore: InventoryStore;
   registrationStore: RegistrationStore;
@@ -71,9 +73,16 @@ export class HttpRouter {
       const m = route.regex.exec(pathname);
       if (!m) continue;
       const params: Record<string, string> = {};
-      route.paramNames.forEach((name, idx) => {
-        params[name] = decodeURIComponent(m[idx + 1] ?? '');
-      });
+      try {
+        route.paramNames.forEach((name, idx) => {
+          params[name] = decodeURIComponent(m[idx + 1] ?? '');
+        });
+      } catch (err) {
+        if (err instanceof URIError) {
+          throw new SecurityError('INVALID_URI', 'Malformed percent-encoding in request path', 400);
+        }
+        throw err;
+      }
       return { handler: route.handler, params };
     }
     return null;
@@ -86,6 +95,7 @@ export function sendJson(res: http.ServerResponse, statusCode: number, body: unk
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
   });
   res.end(payload);
 }
@@ -97,9 +107,9 @@ export function sendError(res: http.ServerResponse, err: unknown, requestId: str
     });
     return;
   }
-  const message = err instanceof Error ? err.message : 'Internal server error';
+  console.error('[tailnet-console] internal error:', requestId, err);
   sendJson(res, 500, {
-    error: { code: 'INTERNAL_ERROR', message, requestId },
+    error: { code: 'INTERNAL_ERROR', message: 'Internal server error', requestId },
   });
 }
 
@@ -121,6 +131,7 @@ export async function readJsonBody<T extends Record<string, unknown>>(
   req: http.IncomingMessage,
   maxBytes = 1024 * 1024,
 ): Promise<T> {
+  assertContentType(req, 'application/json');
   const raw = await readRawBody(req, maxBytes);
   const text = raw.toString('utf8').trim();
   if (!text) {

@@ -1,5 +1,13 @@
-# Real device inventory (keep local; track only config/devices.yaml.example)
+# Real device inventory & runtime state (keep local; track only config/devices.yaml.example)
 config/devices.yaml
+config/pending-devices.json
+pending-devices.json
+
+# SSH private keys / certificates
+*.pem
+*.key
+id_ed25519*
+id_rsa*
 
 # Dependencies and build outputs
 node_modules/

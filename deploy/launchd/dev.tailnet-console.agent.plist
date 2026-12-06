@@ -21,7 +21,7 @@
     <key>NODE_ENV</key>
     <string>production</string>
     <key>PATH</key>
-    <string>__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
     <key>TAILNET_CONSOLE_ENV_FILE</key>
     <string>__ENV_FILE__</string>
   </dict>

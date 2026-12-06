@@ -264,7 +264,14 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
       hostname = validateMagicDnsHostname(rawHost);
       if (ctx.authMode === 'tailscale-whois') {
         const callerHost = normalizeIdentityNode(reqCtx.identity.nodeName);
-        if (callerHost && callerHost === hostname) {
+        if (!callerHost) {
+          throw new SecurityError(
+            'AUTH_NODE_HOSTNAME_REQUIRED',
+            'Tailscale WhoIs did not provide a valid MagicDNS node name for caller',
+            403,
+          );
+        }
+        if (callerHost === hostname) {
           throw new SecurityError(
             'SELF_APPROVAL_FORBIDDEN',
             'A device cannot probe its own registration; test it from the hub or another admin device',
@@ -412,7 +419,14 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
         const hostname = validateMagicDnsHostname(rawHost);
         if (ctx.authMode === 'tailscale-whois') {
           const callerHost = normalizeIdentityNode(reqCtx.identity.nodeName);
-          if (callerHost && callerHost === hostname) {
+          if (!callerHost) {
+            throw new SecurityError(
+              'AUTH_NODE_HOSTNAME_REQUIRED',
+              'Tailscale WhoIs did not provide a valid MagicDNS node name for caller',
+              403,
+            );
+          }
+          if (callerHost === hostname) {
             throw new SecurityError(
               'SELF_APPROVAL_FORBIDDEN',
               'A device cannot approve its own registration; approve it from the hub or another admin device',

@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
@@ -7,12 +9,15 @@ import {
   type ExecResult,
   type FileEntry,
   type FileEntryKind,
+  isTailscaleIp,
   quotePosixArg,
   SecurityError,
   type TmuxSessionInfo,
+  validateMagicDnsHostname,
   validateRemotePath,
   validateSessionName,
 } from '@tailnet-console/shared';
+import type { TailscaleLocalApiClient } from '../auth/localapi-client.js';
 import type { HostKeyCheckingMode } from '../config/env.js';
 import type {
   PtyChannel,
@@ -30,6 +35,169 @@ export interface Ssh2TransportOptions {
   connectTimeoutMs: number;
   hostKeyChecking: HostKeyCheckingMode;
   privateKeyPath?: string;
+  localApiClient?: TailscaleLocalApiClient;
+  resolveHostIp?: (hostname: string) => Promise<string>;
+}
+
+interface SftpStatLike {
+  isDirectory(): boolean;
+  isSymbolicLink(): boolean;
+  isFile?: () => boolean;
+}
+
+export interface SftpPathOps {
+  lstat(targetPath: string): Promise<SftpStatLike>;
+  realpath(targetPath: string): Promise<string>;
+}
+
+function isSftpNotFoundError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const errno = err as { code?: unknown; errno?: unknown };
+  // ssh2 SFTP SSH_FX_NO_SUCH_FILE is code 2; Node fs uses 'ENOENT'.
+  return errno.code === 'ENOENT' || errno.code === 2 || errno.errno === 2;
+}
+
+/**
+ * Verifies an SFTP write target does not traverse a dangling or outside-root symlink.
+ */
+export async function resolveSafeSftpWritePath(
+  sftpOps: SftpPathOps,
+  targetPath: string,
+  allowedRoots: readonly string[],
+): Promise<string> {
+  try {
+    const st = await sftpOps.lstat(targetPath);
+    if (st.isDirectory()) {
+      throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${targetPath}`, 400);
+    }
+    if (st.isSymbolicLink()) {
+      let realTarget: string;
+      try {
+        realTarget = await sftpOps.realpath(targetPath);
+      } catch {
+        throw new SecurityError(
+          'PATH_OUTSIDE_ROOT',
+          `Refusing to write through dangling symlink: ${targetPath}`,
+          403,
+        );
+      }
+      const checked = validateRemotePath(realTarget, allowedRoots);
+      const targetStat = await sftpOps.lstat(checked);
+      if (targetStat.isDirectory()) {
+        throw new SecurityError('PATH_IS_DIRECTORY', `Cannot overwrite directory: ${checked}`, 400);
+      }
+      if (targetStat.isSymbolicLink() || (targetStat.isFile && !targetStat.isFile())) {
+        throw new SecurityError(
+          'PATH_NOT_REGULAR_FILE',
+          `Refusing to write non-regular file: ${checked}`,
+          400,
+        );
+      }
+      return checked;
+    }
+    if (st.isFile && !st.isFile()) {
+      throw new SecurityError(
+        'PATH_NOT_REGULAR_FILE',
+        `Refusing to write non-regular file: ${targetPath}`,
+        400,
+      );
+    }
+    return targetPath;
+  } catch (err) {
+    if (err instanceof SecurityError) throw err;
+    if (isSftpNotFoundError(err)) {
+      return targetPath;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Extracts Tailscale SSH_HostKeys for a normalized MagicDNS hostname from /localapi/v0/status JSON.
+ */
+export function extractPeerSshHostKeys(statusJson: unknown, hostname: string): string[] {
+  if (!statusJson || typeof statusJson !== 'object') return [];
+  const target = validateMagicDnsHostname(hostname);
+  const status = statusJson as {
+    Self?: { DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown };
+    Peer?: Record<string, { DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown }>;
+  };
+
+  const candidates: Array<{ DNSName?: unknown; SSH_HostKeys?: unknown; sshHostKeys?: unknown }> = [];
+  if (status.Self) candidates.push(status.Self);
+  if (status.Peer && typeof status.Peer === 'object') {
+    candidates.push(...Object.values(status.Peer));
+  }
+
+  for (const node of candidates) {
+    if (typeof node.DNSName !== 'string') continue;
+    let nodeHost: string;
+    try {
+      nodeHost = validateMagicDnsHostname(node.DNSName);
+    } catch {
+      continue;
+    }
+    if (nodeHost !== target) continue;
+    // LocalAPI JSON tag is `sshHostKeys` (Go field SSH_HostKeys). Accept both.
+    const rawKeys = Array.isArray(node.sshHostKeys)
+      ? node.sshHostKeys
+      : Array.isArray(node.SSH_HostKeys)
+        ? node.SSH_HostKeys
+        : undefined;
+    if (!rawKeys) return [];
+    return rawKeys.filter((k): k is string => typeof k === 'string' && k.trim().length > 0);
+  }
+  return [];
+}
+
+/**
+ * Verifies a SHA-256 hex host key digest provided by ssh2 against OpenSSH public key lines.
+ */
+export function verifyHostKeySha256(
+  hashedKeyHex: string,
+  openSshHostKeys: readonly string[],
+): boolean {
+  const normalizedHex = hashedKeyHex.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(normalizedHex)) {
+    return false;
+  }
+  const presentedBuf = Buffer.from(normalizedHex, 'hex');
+
+  for (const line of openSshHostKeys) {
+    const parts = line.trim().split(/\s+/);
+    const keyBase64 = parts[1];
+    if (!keyBase64) continue;
+    let blob: Buffer;
+    try {
+      blob = Buffer.from(keyBase64, 'base64');
+    } catch {
+      continue;
+    }
+    if (blob.length === 0) continue;
+    const expectedDigest = crypto.createHash('sha256').update(blob).digest();
+    if (
+      expectedDigest.length === presentedBuf.length &&
+      crypto.timingSafeEqual(expectedDigest, presentedBuf)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function defaultResolveTailscaleHostIp(hostname: string): Promise<string> {
+  const results = await dns.lookup(hostname, { all: true });
+  const tailscaleAddrs = results.map((r) => r.address).filter((ip) => isTailscaleIp(ip));
+  const ipv4 = tailscaleAddrs.find((ip) => !ip.includes(':'));
+  const chosen = ipv4 ?? tailscaleAddrs[0];
+  if (!chosen) {
+    throw new SecurityError(
+      'SSH_NON_TAILNET_TARGET',
+      `Refusing SSH connection to non-Tailscale IP for "${hostname}"`,
+      403,
+    );
+  }
+  return chosen;
 }
 
 function classifyMode(mode: number): FileEntryKind {
@@ -77,23 +245,45 @@ export class Ssh2Transport implements SshTransport {
   }
 
   private async connect(device: DeviceSummary): Promise<Client> {
-    if (this.options.hostKeyChecking === 'strict') {
-      // STUB / TODO: Verify remote SSH host keys via Tailscale LocalAPI (/localapi/v0/status Peer.SSH_HostKeys)
-      // or an explicit ssh_known_hosts file instead of failing here.
-      throw new SecurityError(
-        'HOST_KEY_STRICT_UNIMPLEMENTED',
-        'SSH_HOST_KEY_CHECKING=strict is not implemented yet; integrate LocalAPI SSH_HostKeys or known_hosts',
-        501,
-      );
-    }
+    const hostname = validateMagicDnsHostname(device.hostname);
 
     const sshUser = device.sshUser?.trim();
     if (!sshUser) {
       throw new SecurityError(
         'SSH_USER_REQUIRED',
-        `Device "${device.hostname}" requires sshUser for ssh transport`,
+        `Device "${hostname}" requires sshUser for ssh transport`,
         500,
       );
+    }
+
+    const resolveIp = this.options.resolveHostIp ?? defaultResolveTailscaleHostIp;
+    const resolvedIp = await resolveIp(hostname);
+    if (!isTailscaleIp(resolvedIp)) {
+      throw new SecurityError(
+        'SSH_NON_TAILNET_TARGET',
+        `Refusing SSH connection to non-Tailscale IP "${resolvedIp}" for "${hostname}"`,
+        403,
+      );
+    }
+
+    let peerHostKeys: string[] | undefined;
+    if (this.options.hostKeyChecking === 'strict') {
+      if (!this.options.localApiClient) {
+        throw new SecurityError(
+          'HOST_KEY_LOCALAPI_REQUIRED',
+          'SSH_HOST_KEY_CHECKING=strict requires Tailscale LocalAPI access',
+          503,
+        );
+      }
+      const status = await this.options.localApiClient.queryJson<unknown>('/localapi/v0/status');
+      peerHostKeys = extractPeerSshHostKeys(status, hostname);
+      if (peerHostKeys.length === 0) {
+        throw new SecurityError(
+          'HOST_KEY_NOT_FOUND',
+          `No Tailscale SSH_HostKeys found for "${hostname}"`,
+          503,
+        );
+      }
     }
 
     const privateKey = await this.getPrivateKey();
@@ -103,15 +293,21 @@ export class Ssh2Transport implements SshTransport {
     if (privateKey) methodsOrder.push('publickey');
 
     const config: ConnectConfig = {
-      host: device.hostname,
+      host: resolvedIp,
       port: device.sshPort ?? 22,
       username: sshUser,
       readyTimeout: this.options.connectTimeoutMs,
       agent,
       privateKey,
-      // STUB: Tailscale WireGuard authenticates peer node identity at the network layer.
-      // TODO: Pin Peer.SSH_HostKeys from tailscaled LocalAPI when hostKeyChecking === 'strict'.
-      hostVerifier: () => true,
+      ...(this.options.hostKeyChecking === 'strict' && peerHostKeys
+        ? {
+            hostHash: 'sha256',
+            hostVerifier: (hashedKey: string) => verifyHostKeySha256(hashedKey, peerHostKeys),
+          }
+        : {
+            // Tailscale WireGuard authenticates peer node identity at the network layer.
+            hostVerifier: () => true,
+          }),
       // Prefer Tailscale SSH ("none" auth) before optional SSH agent / key fallback.
       authHandler: methodsOrder,
     };
@@ -209,6 +405,15 @@ export class Ssh2Transport implements SshTransport {
     });
   }
 
+  private sftpLstat(sftp: SFTPWrapper, target: string): Promise<SftpStatLike> {
+    return new Promise((resolve, reject) => {
+      sftp.lstat(target, (err, stats) => {
+        if (err) reject(err);
+        else resolve(stats);
+      });
+    });
+  }
+
   private sftpRealpath(sftp: SFTPWrapper, target: string): Promise<string> {
     return new Promise((resolve, reject) => {
       sftp.realpath(target, (err, absPath) => {
@@ -300,7 +505,7 @@ export class Ssh2Transport implements SshTransport {
     try {
       const sftp = await this.openSftp(conn);
       const resolvedFile = await this.resolveAllowedRealpath(sftp, device, remotePath);
-      const stats = await new Promise<{ size: number; mtime: number; isDirectory(): boolean }>((resolve, reject) => {
+      const stats = await new Promise<SftpStatLike & { size: number; mtime: number }>((resolve, reject) => {
         sftp.stat(resolvedFile, (err, st) => {
           if (err) reject(err);
           else resolve(st);
@@ -309,6 +514,13 @@ export class Ssh2Transport implements SshTransport {
 
       if (stats.isDirectory()) {
         throw new SecurityError('PATH_IS_DIRECTORY', `Cannot read directory as file: ${resolvedFile}`, 400);
+      }
+      if (stats.isFile && !stats.isFile()) {
+        throw new SecurityError(
+          'PATH_NOT_REGULAR_FILE',
+          `Cannot read non-regular file: ${resolvedFile}`,
+          400,
+        );
       }
       if (stats.size > MAX_READ_FILE_BYTES) {
         throw new SecurityError(
@@ -370,23 +582,23 @@ export class Ssh2Transport implements SshTransport {
       const resolvedParent = await this.resolveAllowedRealpath(sftp, device, parentDir);
       const targetPath = path.posix.join(resolvedParent, baseName);
 
-      // If the file already exists (for instance as a symlink), verify its resolved target stays inside allowedRoots.
-      try {
-        const existingReal = await this.sftpRealpath(sftp, targetPath);
-        validateRemotePath(existingReal, device.allowedRoots);
-      } catch (err) {
-        if (err instanceof SecurityError) throw err;
-        // File does not exist yet; resolvedParent is already verified inside allowedRoots.
-      }
+      const finalTargetPath = await resolveSafeSftpWritePath(
+        {
+          lstat: (p) => this.sftpLstat(sftp, p),
+          realpath: (p) => this.sftpRealpath(sftp, p),
+        },
+        targetPath,
+        device.allowedRoots,
+      );
 
       await new Promise<void>((resolve, reject) => {
-        const stream = sftp.createWriteStream(targetPath, { flags: 'w', mode: 0o644 });
+        const stream = sftp.createWriteStream(finalTargetPath, { flags: 'w', mode: 0o644 });
         stream.once('error', reject);
         stream.once('finish', () => resolve());
         stream.end(data);
       });
 
-      return { path: targetPath, bytesWritten: data.length };
+      return { path: finalTargetPath, bytesWritten: data.length };
     } finally {
       conn.end();
     }

@@ -74,7 +74,8 @@ flowchart LR
    Edit `~/.config/tailnet-console/devices.yaml`:
    - Replace the example MagicDNS hostnames (`my-macbook.tailnet-name.ts.net`, `linux-workstation.tailnet-name.ts.net`, `windows-desktop.tailnet-name.ts.net`) with real MagicDNS names from `tailscale status`.
    - Update `sshUser`, `allowedOps`, and `allowedRoots` for each device.
-   - Update `auth.allowedUsers` with your Tailscale login email (or set `allowedUsers: []` to allow any user on your tailnet).
+   - Update `auth.allowedUsers` (and optionally `auth.allowedTags` / `auth.allowedNodes`) in `~/.config/tailnet-console/devices.yaml`. Production `tailscale-whois` mode fails closed (`403 AUTH_POLICY_EMPTY`) if all allowlists are empty unless `auth.allowAllTailnetUsers: true` is explicitly set.
+   - Configure Tailscale ACLs so only trusted admin devices can reach TCP port `8420` on the hub.
 4. Build all workspace packages:
    ```bash
    npm run build
@@ -84,7 +85,7 @@ flowchart LR
 
 - **macOS Hub (`transport: local`):** Executes argv arrays directly via `child_process.execFile(..., { shell: false })`, validates files with `fs.realpath` + `lstat`/`O_NOFOLLOW`, and attaches to local `tmux` sessions — no SSH server required on the Mac.
 - **Linux (`transport: ssh`):** Works with Tailscale SSH or OpenSSH + SFTP + `tmux` for full `exec`, `files-read`, `files-write`, and `sessions` support.
-- **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for `exec` and SFTP file operations (OpenSSH SFTP roots use `/C:/Users/<user>/Projects`). POSIX `tmux` (`sessions`) requires targeting WSL or a POSIX shell environment; omit `sessions` from `allowedOps` for native Windows OpenSSH targets.
+- **Windows (`transport: ssh`):** Works with Windows OpenSSH Server (or WSL SSH) for SFTP file operations (OpenSSH SFTP roots use `/C:/Users/<user>/Projects`; backslashes are rejected). `Ssh2Transport.exec` and `sessions` (`tmux`) use POSIX single-quote escaping and require a POSIX shell (such as WSL or bash); omit `exec` and `sessions` from `allowedOps` for native Windows `cmd.exe` OpenSSH targets.
 - **Remote macOS (`transport: ssh`):** Enable Remote Login (SSH) or Tailscale SSH on the remote Mac, enable **"Allow full disk access for remote users"** if exposing `Documents`/`Desktop`/`Downloads`, install `tmux` (`brew install tmux`) for `sessions`, and configure `allowedRoots` (e.g., `/Users/<user>`).
 - **Remote SSH Authentication Order:** `Ssh2Transport` tries Tailscale SSH (`none` auth) first, then `SSH_AUTH_SOCK` (`ssh-agent`), then `SSH_PRIVATE_KEY_PATH` if configured (for example, `ssh-keygen -t ed25519 -f ~/.config/tailnet-console/id_ed25519 -N ""`).
 
@@ -146,7 +147,7 @@ macOS hosts running the **standalone macOS Tailscale app** (`io.tailscale.ipn.ma
    make launchd-install
    ```
    - Optional flags on `install.sh` / `uninstall.sh`: `--label <custom-label>`, `--node </path/to/node>`, `--env-file </path/to/env>`.
-   - Auto-detects `node` (`~/.local/bin/node`, `/opt/homebrew/bin/node`, `/usr/local/bin/node`, or `PATH`), loads at user login (`RunAtLoad`) in `gui/$(id -u)`, logs to `~/Library/Logs/tailnet-console/stdout.log` and `stderr.log`, and loads `~/.config/tailnet-console/env` at startup via [start-tailnet-console.sh](deploy/launchd/start-tailnet-console.sh).
+   - Auto-detects `node` (`/opt/homebrew/bin/node`, `/usr/local/bin/node`, `~/.local/bin/node`, or `PATH`), loads at user login (`RunAtLoad`) in `gui/$(id -u)`, logs to `~/Library/Logs/tailnet-console/stdout.log` and `stderr.log`, and loads `~/.config/tailnet-console/env` at startup via [start-tailnet-console.sh](deploy/launchd/start-tailnet-console.sh).
    - **Run-after-login note:** User LaunchAgents in `gui/$(id -u)` start when your user logs into the macOS GUI session (not before login at FileVault/loginwindow).
 3. Uninstall without touching other LaunchAgents, configs, or logs:
    ```bash
@@ -211,16 +212,19 @@ Linux `systemd` and Docker configurations are included for running the hub on a 
 ## Security Baseline
 
 - **Tailnet-only bind:** `validateBindAddress` unconditionally rejects `0.0.0.0`, `::`, `*`, and LAN/public IPs. Production requires an IP in `100.64.0.0/10` or `fd7a:115c:a1e0::/48`; `127.0.0.1` is accepted only when `TAILNET_CONSOLE_AUTH_MODE=local-dev`.
-- **Tailscale identity:** Every HTTP request and WebSocket upgrade authenticates the caller `<ip>:<port>` against Tailscale LocalAPI `/localapi/v0/whois` (via `macos-tcp` on macOS or `unix` socket on Linux) before upgrading or dispatching routes, with optional `auth.allowedUsers` and `auth.allowedTags` allowlists.
-- **No shell injection:** `run-command` accepts `argv: string[]` only (`validateArgv`), rejects NUL bytes, uses `child_process.execFile(..., { shell: false })` on `transport: local`, and POSIX single-quotes every arg on `transport: ssh`.
-- **Path & symlink safety:** Rejects relative paths, control chars, and `..` lexically; resolves `fs.realpath()` (plus `lstat` dangling-symlink rejection and `O_NOFOLLOW` on `local` writes, or `sftp.realpath()` on `ssh`) to enforce per-device `allowedRoots`.
-- **Per-device `allowedOps` & append-only audit log:** Fails closed per operation (`exec`, `files-read`, `files-write`, `sessions`) and logs every allow, deny, and error event to `AUDIT_LOG_PATH`.
+- **Tailscale identity & fail-closed allowlists:** Every HTTP request and WebSocket upgrade authenticates the caller `<ip>:<port>` against Tailscale LocalAPI `/localapi/v0/whois` (via `macos-tcp` on macOS or `unix` socket on Linux) before upgrading or dispatching routes, enforcing `auth.allowedUsers`, `auth.allowedTags`, and `auth.allowedNodes` (empty allowlists fail closed unless `auth.allowAllTailnetUsers: true`).
+- **CSRF, CSWSH & DNS-rebinding protection:** Validates `Host` against the bound address or the hub's own MagicDNS name (`transport: local` in `devices.yaml`; loopback only in `local-dev`). A different `.ts.net` name is rejected. Cross-site `Sec-Fetch-Site` and mismatched `Origin` headers are rejected on HTTP and WebSocket upgrades. `Content-Type` must be `application/json` or `application/octet-stream`. Responses set `X-Frame-Options: DENY` and a CSP with `frame-ancestors 'none'` and `connect-src 'self'`. Non-empty `auth.allowedUsers`, `auth.allowedTags`, and `auth.allowedNodes` lists are combined: a caller must match every list that is set.
+- **Strict `.ts.net` SSH targets & host key pinning:** Remote `ssh` targets require `.ts.net` MagicDNS hostnames resolving to Tailscale IPs (`100.64.0.0/10` or `fd7a:115c:a1e0::/48`); `SSH_HOST_KEY_CHECKING=strict` verifies remote host keys against LocalAPI `/localapi/v0/status` `sshHostKeys` (SHA-256). The code default remains `disabled-tailscale`; `deploy/tailnet-console.env.example` sets `strict`.
+- **No shell injection:** `run-command` accepts `argv: string[]` only (`validateArgv`), rejects NUL bytes, uses `child_process.execFile(..., { shell: false })` with sanitized env/PATH on `transport: local`, and POSIX single-quotes every arg on `transport: ssh`.
+- **Path & symlink safety:** Rejects relative paths, backslashes, control chars, and `..` lexically; resolves `fs.realpath()` (plus `lstat` dangling-symlink rejection and `O_NOFOLLOW` on `local`, and `sftp.lstat` + `sftp.realpath()` on `ssh`) to enforce per-device `allowedRoots`.
+- **Per-device `allowedOps` & resilient audit log:** Fails closed per operation (`exec`, `files-read`, `files-write`, `sessions`), blocks self-enrollment via `/api/devices` and `/api/registrations`, and logs every allow, deny, and error event to `AUDIT_LOG_PATH` (recovering cleanly across transient write failures).
+
+See [SECURITY.md](SECURITY.md) for the threat model, mandatory Tailscale ACL guidance, and vulnerability reporting.
 
 ## Stubs & TODOs
 
 | Area | Current State | Next Step |
 | --- | --- | --- |
-| SSH host key checking | `SSH_HOST_KEY_CHECKING=disabled-tailscale` relies on Tailscale WireGuard peer identity (`hostVerifier: () => true`); `strict` fails closed (`501`). | Query LocalAPI `/localapi/v0/status` (`Peer.SSH_HostKeys`) or load `known_hosts` when `strict` is enabled. |
 | Tailscale SSH check mode | No interactive check-mode banner/URL forwarding. | Surface keyboard-interactive / auth-URL prompts to the UI and MCP error payload. |
 | Local `tmux` prerequisite | `LocalTransport` returns clear `503` (`tmux not found; install with \`brew install tmux\``) when missing. | Run `brew install tmux` on macOS before using local sessions. |
 | Dev/test shims | `TAILNET_CONSOLE_SSH_MODE=mock` and `TAILNET_CONSOLE_AUTH_MODE=local-dev` exist for offline development and tests. | Keep disabled in production (`launchd` / `systemd` / `docker-compose.yml` enforce `tailscale-whois` + `ssh2`). |

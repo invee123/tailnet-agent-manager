@@ -7,14 +7,28 @@ import { SecurityError } from '@tailnet-console/shared';
 import type { PtyChannel } from './transport.js';
 
 const STANDARD_MACOS_PATHS = [
-  path.join(os.homedir(), '.local', 'bin'),
   '/opt/homebrew/bin',
   '/usr/local/bin',
   '/usr/bin',
   '/bin',
   '/usr/sbin',
   '/sbin',
+  path.join(os.homedir(), '.local', 'bin'),
 ];
+
+const SAFE_LOCAL_ENV_KEYS = new Set([
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'LANG',
+  'TERM',
+  'TMPDIR',
+  'TZ',
+  'COLORTERM',
+  'EDITOR',
+  'VISUAL',
+]);
 
 const TMUX_CANDIDATES = ['/opt/homebrew/bin/tmux', '/usr/local/bin/tmux', '/usr/bin/tmux'];
 const PYTHON3_CANDIDATES = ['/usr/bin/python3', '/opt/homebrew/bin/python3', '/usr/local/bin/python3'];
@@ -164,10 +178,16 @@ export function buildLocalExecEnv(baseEnv: NodeJS.ProcessEnv = process.env): Nod
       merged.push(dir);
     }
   }
-  return {
-    ...baseEnv,
+  const sanitizedEnv: NodeJS.ProcessEnv = {
     PATH: merged.join(path.delimiter),
   };
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined || key === 'PATH') continue;
+    if (SAFE_LOCAL_ENV_KEYS.has(key) || key.startsWith('LC_') || key.startsWith('XDG_')) {
+      sanitizedEnv[key] = value;
+    }
+  }
+  return sanitizedEnv;
 }
 
 async function isExecutableFile(candidate: string): Promise<boolean> {
@@ -207,10 +227,15 @@ export async function resolveTmuxBinary(overridePath?: string): Promise<string> 
   if (explicit) {
     const resolved = await resolveExecutable(explicit);
     if (resolved) return resolved;
-  } else {
-    const resolved = await resolveExecutable('tmux', TMUX_CANDIDATES);
-    if (resolved) return resolved;
+    throw new SecurityError('TMUX_NOT_FOUND', 'tmux not found; install with `brew install tmux`', 503);
   }
+  for (const candidate of TMUX_CANDIDATES) {
+    if (await isExecutableFile(candidate)) {
+      return candidate;
+    }
+  }
+  const resolved = await resolveExecutable('tmux', TMUX_CANDIDATES);
+  if (resolved) return resolved;
   throw new SecurityError('TMUX_NOT_FOUND', 'tmux not found; install with `brew install tmux`', 503);
 }
 
@@ -220,8 +245,20 @@ export async function spawnLocalPty(
   rows: number,
   options?: { env?: NodeJS.ProcessEnv; pythonBin?: string },
 ): Promise<PtyChannel> {
-  const pythonCandidate = options?.pythonBin ?? (await resolveExecutable('python3', PYTHON3_CANDIDATES));
-  const pythonBin = pythonCandidate ? await resolveExecutable(pythonCandidate) : null;
+  let pythonBin: string | null = null;
+  if (options?.pythonBin) {
+    pythonBin = await resolveExecutable(options.pythonBin);
+  } else {
+    for (const candidate of PYTHON3_CANDIDATES) {
+      if (await isExecutableFile(candidate)) {
+        pythonBin = candidate;
+        break;
+      }
+    }
+    if (!pythonBin) {
+      pythonBin = await resolveExecutable('python3', PYTHON3_CANDIDATES);
+    }
+  }
   if (!pythonBin) {
     throw new SecurityError(
       'LOCAL_PTY_UNAVAILABLE',

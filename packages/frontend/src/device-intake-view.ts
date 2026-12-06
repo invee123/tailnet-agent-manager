@@ -379,10 +379,10 @@ export class DeviceIntakeView {
         this.resetForm();
         this.hostnameInput.value = peer.hostname;
         this.displayNameInput.value = peer.hostNameLabel;
-        const guessUser = this.sshUserInput.value.trim() || 'youruser';
+        const guessUser = this.sshUserInput.value.trim();
         this.sshUserInput.value = guessUser;
         this.tagsInput.value = [peer.os.toLowerCase(), ...peer.tags].filter(Boolean).join(', ');
-        this.rootsTextarea.value = defaultRootsForOs(peer.os, guessUser).join('\n');
+        this.rootsTextarea.value = defaultRootsForOs(peer.os, guessUser || 'youruser').join('\n');
       });
       this.peersWrap.appendChild(card);
     }

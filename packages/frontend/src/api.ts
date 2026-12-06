@@ -16,7 +16,9 @@ import type {
 } from '@tailnet-console/shared';
 
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, init);
+  const headers = new Headers(init?.headers);
+  headers.set('X-Tailnet-Console-Client', 'web');
+  const res = await fetch(url, { ...init, headers });
   const text = await res.text();
   let parsed: unknown;
   try {

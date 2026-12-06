@@ -33,6 +33,7 @@ export interface AttachSessionResult {
 }
 
 const ANSI_ESCAPE_RE = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/g;
+const MAX_SNAPSHOT_BYTES = 1024 * 1024;
 
 export function cleanTerminalOutput(raw: string, stripAnsi: boolean): string {
   return stripAnsi ? raw.replace(ANSI_ESCAPE_RE, '') : raw;
@@ -146,6 +147,7 @@ export class BackendClient {
     return new Promise((resolve, reject) => {
       const ws = new WebSocket(wsUrl);
       const chunks: string[] = [];
+      let collectedBytes = 0;
       let ready = false;
       let settled = false;
       let exited = false;
@@ -191,7 +193,17 @@ export class BackendClient {
           }
           settleTimer = setTimeout(() => finish(), waitMs);
         } else if (msg.type === 'output') {
-          chunks.push(msg.data);
+          if (collectedBytes < MAX_SNAPSHOT_BYTES) {
+            const remaining = MAX_SNAPSHOT_BYTES - collectedBytes;
+            const buf = Buffer.from(msg.data, 'utf8');
+            if (buf.length <= remaining) {
+              chunks.push(msg.data);
+              collectedBytes += buf.length;
+            } else {
+              chunks.push(buf.subarray(0, remaining).toString('utf8'));
+              collectedBytes = MAX_SNAPSHOT_BYTES;
+            }
+          }
         } else if (msg.type === 'exit') {
           exited = true;
           exitCode = msg.code;

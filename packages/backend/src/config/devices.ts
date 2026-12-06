@@ -23,6 +23,8 @@ export interface InventoryDefaults {
 export interface AuthPolicyConfig {
   allowedUsers: string[];
   allowedTags: string[];
+  allowedNodes?: string[];
+  allowAllTailnetUsers?: boolean;
 }
 
 export interface DevicesInventory {
@@ -30,8 +32,6 @@ export interface DevicesInventory {
   auth: AuthPolicyConfig;
   devices: Map<string, DeviceSummary>;
 }
-
-const HOSTNAME_PATTERN = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -87,9 +87,16 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
   };
 
   const rawAuth = isRecord(raw.auth) ? raw.auth : {};
+  if (rawAuth.allowAllTailnetUsers !== undefined && typeof rawAuth.allowAllTailnetUsers !== 'boolean') {
+    throw new Error('auth.allowAllTailnetUsers must be a boolean');
+  }
   const auth: AuthPolicyConfig = {
     allowedUsers: asStringArray(rawAuth.allowedUsers, 'auth.allowedUsers'),
     allowedTags: asStringArray(rawAuth.allowedTags, 'auth.allowedTags'),
+    allowedNodes: asStringArray(rawAuth.allowedNodes, 'auth.allowedNodes').map((h) =>
+      validateMagicDnsHostname(h),
+    ),
+    allowAllTailnetUsers: rawAuth.allowAllTailnetUsers === true,
   };
 
   if (!isRecord(raw.devices)) {
@@ -97,10 +104,8 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
   }
 
   const devices = new Map<string, DeviceSummary>();
-  for (const [hostname, rawEntry] of Object.entries(raw.devices)) {
-    if (!HOSTNAME_PATTERN.test(hostname)) {
-      throw new Error(`Invalid device MagicDNS hostname: "${hostname}"`);
-    }
+  for (const [rawHostname, rawEntry] of Object.entries(raw.devices)) {
+    const hostname = validateMagicDnsHostname(rawHostname);
     if (!isRecord(rawEntry)) {
       throw new Error(`Device "${hostname}" entry must be a mapping`);
     }
@@ -185,9 +190,18 @@ export function serializeDevicesInventoryYaml(inventory: DevicesInventory): stri
     devicesRecord[hostname] = entry;
   }
 
+  const authObj: Record<string, unknown> = {
+    allowedUsers: inventory.auth.allowedUsers,
+    allowedTags: inventory.auth.allowedTags,
+    allowedNodes: inventory.auth.allowedNodes ?? [],
+  };
+  if (inventory.auth.allowAllTailnetUsers) {
+    authObj.allowAllTailnetUsers = true;
+  }
+
   return stringifyYaml({
     defaults: inventory.defaults,
-    auth: inventory.auth,
+    auth: authObj,
     devices: devicesRecord,
   });
 }
