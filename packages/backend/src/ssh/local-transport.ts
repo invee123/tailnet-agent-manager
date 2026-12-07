@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import {
+  assertCommandAllowed,
   type DeviceSummary,
   type ExecResult,
   type FileEntry,
@@ -253,6 +254,7 @@ export class LocalTransport implements SshTransport {
     if (!exe) {
       throw new SecurityError('INVALID_ARGV', 'argv[0] is required', 400);
     }
+    assertCommandAllowed(device, exe);
 
     let fsCwd: string;
     if (options.cwd !== undefined) {

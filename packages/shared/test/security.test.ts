@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
+  assertCommandAllowed,
   assertDeviceOpAllowed,
   buildSafePosixCommand,
   SecurityError,
+  validateAllowedCommandEntry,
   validateArgv,
   validateBindAddress,
   validateMagicDnsHostname,
@@ -74,6 +76,38 @@ describe('validateArgv & buildSafePosixCommand', () => {
     assert.throws(() => validateArgv(['ls; id']), SecurityError);
     assert.throws(() => validateArgv(['-rf']), SecurityError);
     assert.throws(() => validateArgv(['/bin/ls\0']), SecurityError);
+  });
+});
+
+describe('validateAllowedCommandEntry & assertCommandAllowed', () => {
+  it('accepts bare command names and absolute POSIX paths', () => {
+    assert.equal(validateAllowedCommandEntry(' git '), 'git');
+    assert.equal(validateAllowedCommandEntry('/usr/bin/git'), '/usr/bin/git');
+    assert.equal(validateAllowedCommandEntry('python3.12'), 'python3.12');
+  });
+
+  it('rejects relative paths, traversal, whitespace, flags, and shell metacharacters', () => {
+    for (const bad of ['', '   ', '.', '..', './git', 'bin/git', '/usr/../bin/git', 'git status', 'git;id', '-rf', '/usr/bin/', '/usr//bin/git', 'git\0']) {
+      assert.throws(() => validateAllowedCommandEntry(bad), SecurityError, `Expected failure for "${bad}"`);
+    }
+  });
+
+  it('allows any executable when allowedCommands is undefined and requires exact match when set', () => {
+    assert.doesNotThrow(() => assertCommandAllowed({ hostname: 'h.ts.net' }, 'bash'));
+    assert.doesNotThrow(() =>
+      assertCommandAllowed({ hostname: 'h.ts.net', allowedCommands: ['git', '/usr/bin/rg'] }, 'git'),
+    );
+    assert.doesNotThrow(() =>
+      assertCommandAllowed({ hostname: 'h.ts.net', allowedCommands: ['git', '/usr/bin/rg'] }, '/usr/bin/rg'),
+    );
+    assert.throws(
+      () => assertCommandAllowed({ hostname: 'h.ts.net', allowedCommands: ['git'] }, '/tmp/git'),
+      (err) => err instanceof SecurityError && err.statusCode === 403 && err.code === 'COMMAND_NOT_ALLOWED',
+    );
+    assert.throws(
+      () => assertCommandAllowed({ hostname: 'h.ts.net', allowedCommands: [] }, 'git'),
+      (err) => err instanceof SecurityError && err.statusCode === 403 && err.code === 'COMMAND_NOT_ALLOWED',
+    );
   });
 });
 

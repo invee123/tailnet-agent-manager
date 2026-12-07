@@ -1,4 +1,5 @@
 import {
+  assertCommandAllowed,
   type ExecRequest,
   SecurityError,
   validateArgv,
@@ -27,6 +28,7 @@ export function registerExecRoutes(router: HttpRouter): void {
       },
       async () => {
         const argv = validateArgv(body.argv);
+        assertCommandAllowed(device, argv[0]!);
         const cwd =
           body.cwd !== undefined
             ? validateRemotePath(body.cwd, device.allowedRoots)

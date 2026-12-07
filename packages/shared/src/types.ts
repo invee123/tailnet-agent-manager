@@ -15,6 +15,7 @@ export interface DeviceSummary {
   tags: string[];
   allowedOps: DeviceOp[];
   allowedRoots: string[];
+  allowedCommands?: string[];
 }
 
 export interface TailscaleIdentity {
@@ -126,6 +127,7 @@ export interface DeviceUpsertRequest {
   tags?: string[];
   allowedOps: DeviceOp[];
   allowedRoots: string[];
+  allowedCommands?: string[];
 }
 
 export interface TailscalePeerInfo {
@@ -177,6 +179,7 @@ export interface ApproveRegistrationRequest {
   tags?: string[];
   allowedOps?: DeviceOp[];
   allowedRoots?: string[];
+  allowedCommands?: string[];
 }
 
 export interface HubSshPublicKeyResponse {

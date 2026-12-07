@@ -255,6 +255,15 @@ You have access to the `tailnet-console` MCP server to inspect and manage Tailsc
 - Never pass secrets or tokens in command `argv` or file paths; all allow, deny, and error events are logged to `audit.jsonl`.
 ```
 
+### Tool Annotations, Client Filtering & `allowedCommands` Guardrails
+
+- **Standard MCP Tool Annotations:** `list-devices`, `list-files`, and `read-file` advertise `readOnlyHint: true` (`destructiveHint: false`); `write-file`, `run-command`, and `attach-session` advertise `destructiveHint: true`; `start-session` advertises `readOnlyHint: false, destructiveHint: false, idempotentHint: true`. MCP clients can use these hints to auto-approve safe reads while requiring confirmation on mutations.
+- **MCP-Side Tool Filtering (Env Vars):**
+  - `TAILNET_CONSOLE_MCP_READ_ONLY=1` (`true`/`yes`): exposes only `list-devices`, `list-files`, and `read-file` (ideal for experimental or untrusted local models).
+  - `TAILNET_CONSOLE_MCP_ALLOWED_TOOLS=list-devices,read-file,list-files`: comma-separated allowlist of MCP tool names to register.
+  - `TAILNET_CONSOLE_MCP_DISABLED_TOOLS=run-command,attach-session`: comma-separated list of MCP tool names to omit.
+- **Per-Device `allowedCommands` Allowlist (`devices.yaml`):** Optionally restrict `run-command` (`exec`) on a device to exact `argv[0]` names or absolute POSIX paths (e.g. `allowedCommands: [git, npm, rg]`). Matching is exact (never by basename), an empty `[]` fails closed, and omitting `allowedCommands` preserves unrestricted `exec` behavior. Pair `allowedCommands` with omitting `sessions` when you do not want interactive `tmux` shell access on that device.
+
 ---
 
 ## Part 5 — Managed Remote Nodes (No MCP Needed) & Troubleshooting

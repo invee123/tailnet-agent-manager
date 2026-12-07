@@ -62,6 +62,14 @@ devices:
       - sessions
     allowedRoots:
       - /home/youruser
+    # Optional exact executable allowlist for `exec` (omit to permit any executable when `exec` is enabled;
+    # set `[]` to fail closed). Entries must be bare command names (`git`) or absolute POSIX paths (`/usr/bin/git`).
+    # Pair with omitting `sessions` if you want to restrict a node strictly to non-interactive commands.
+    # allowedCommands:
+    #   - git
+    #   - npm
+    #   - rg
+    #   - ls
 
   # Managed Windows desktop over OpenSSH Server (or WSL SSH).
   # Note: Ssh2Transport.exec uses POSIX single-quote escaping; only enable `exec` and `sessions`

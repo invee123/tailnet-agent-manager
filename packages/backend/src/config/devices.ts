@@ -7,6 +7,7 @@ import {
   type DeviceSummary,
   type DeviceTransport,
   SecurityError,
+  validateAllowedCommandEntry,
   validateMagicDnsHostname,
   validateRemotePath,
   validateSshUsername,
@@ -135,6 +136,11 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
       validateRemotePath(transport === 'local' ? expandLocalRoot(root) : root),
     );
 
+    const allowedCommands =
+      rawEntry.allowedCommands !== undefined
+        ? parseValidatedCommands(rawEntry.allowedCommands, `devices.${hostname}.allowedCommands`)
+        : undefined;
+
     const displayName =
       typeof rawEntry.displayName === 'string' && rawEntry.displayName.trim()
         ? rawEntry.displayName.trim()
@@ -147,6 +153,7 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
       tags: asStringArray(rawEntry.tags, `devices.${hostname}.tags`),
       allowedOps,
       allowedRoots,
+      ...(allowedCommands !== undefined ? { allowedCommands } : {}),
       ...(sshUser !== undefined ? { sshUser } : {}),
       ...(sshPort !== undefined ? { sshPort } : {}),
     };
@@ -180,6 +187,9 @@ export function serializeDevicesInventoryYaml(inventory: DevicesInventory): stri
     entry.tags = device.tags;
     entry.allowedOps = device.allowedOps;
     entry.allowedRoots = device.allowedRoots;
+    if (device.allowedCommands !== undefined) {
+      entry.allowedCommands = device.allowedCommands;
+    }
     devicesRecord[hostname] = entry;
   }
 
@@ -231,6 +241,36 @@ export function parseValidatedRoots(
     const trimmed = rawRoot.trim();
     if (!trimmed) continue;
     seen.add(validateRemotePath(trimmed));
+  }
+  return Array.from(seen);
+}
+
+export function parseValidatedCommands(
+  rawValue: unknown,
+  fieldName = 'allowedCommands',
+  errorCode = 'INVALID_DEVICE_INPUT',
+): string[] | undefined {
+  if (rawValue === undefined) return undefined;
+  if (!Array.isArray(rawValue) || !rawValue.every((item) => typeof item === 'string')) {
+    throw new SecurityError(errorCode, `${fieldName} must be an array of strings`, 400);
+  }
+  const seen = new Set<string>();
+  for (const rawCommand of rawValue) {
+    const trimmed = rawCommand.trim();
+    if (!trimmed) continue;
+    let validated: string;
+    try {
+      validated = validateAllowedCommandEntry(trimmed);
+    } catch (err) {
+      if (err instanceof SecurityError) {
+        throw new SecurityError(errorCode, err.message, err.statusCode);
+      }
+      throw err;
+    }
+    seen.add(validated);
+    if (seen.size > 256) {
+      throw new SecurityError(errorCode, `${fieldName} cannot exceed 256 entries`, 400);
+    }
   }
   return Array.from(seen);
 }
@@ -336,6 +376,7 @@ export function validateRemoteDeviceInput(
       400,
     );
   }
+  const allowedCommands = parseValidatedCommands(raw.allowedCommands, 'allowedCommands');
   const tags = parseValidatedTags(raw.tags, 'tags');
 
   return {
@@ -347,5 +388,6 @@ export function validateRemoteDeviceInput(
     tags,
     allowedOps,
     allowedRoots,
+    ...(allowedCommands !== undefined ? { allowedCommands } : {}),
   };
 }

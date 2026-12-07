@@ -6,7 +6,11 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
-import { loadDevicesInventory, parseDevicesInventoryYaml } from '../src/config/devices.js';
+import {
+  loadDevicesInventory,
+  parseDevicesInventoryYaml,
+  serializeDevicesInventoryYaml,
+} from '../src/config/devices.js';
 import { loadBackendEnv } from '../src/config/env.js';
 import { serveStaticAsset } from '../src/routes/static.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
@@ -234,6 +238,109 @@ devices:
 `),
       /invalid transport/,
     );
+  });
+
+  it('parses, serializes, and enforces per-device allowedCommands allowlists', async () => {
+    const yaml = `
+devices:
+  restricted.tailnet-example.ts.net:
+    displayName: "Restricted Node"
+    sshUser: alice
+    allowedOps: ["exec", "files-read"]
+    allowedRoots: ["/home/alice"]
+    allowedCommands: ["echo", "/usr/bin/git"]
+  closed.tailnet-example.ts.net:
+    displayName: "Closed Exec Node"
+    sshUser: alice
+    allowedOps: ["exec"]
+    allowedRoots: ["/home/alice"]
+    allowedCommands: []
+`;
+    const parsed = parseDevicesInventoryYaml(yaml);
+    const restricted = parsed.devices.get('restricted.tailnet-example.ts.net')!;
+    assert.deepEqual(restricted.allowedCommands, ['echo', '/usr/bin/git']);
+    const closed = parsed.devices.get('closed.tailnet-example.ts.net')!;
+    assert.deepEqual(closed.allowedCommands, []);
+
+    const roundTripped = parseDevicesInventoryYaml(serializeDevicesInventoryYaml(parsed));
+    assert.deepEqual(roundTripped.devices.get('restricted.tailnet-example.ts.net')?.allowedCommands, [
+      'echo',
+      '/usr/bin/git',
+    ]);
+    assert.deepEqual(roundTripped.devices.get('closed.tailnet-example.ts.net')?.allowedCommands, []);
+
+    assert.throws(
+      () =>
+        parseDevicesInventoryYaml(`
+devices:
+  bad-cmd.tailnet-example.ts.net:
+    sshUser: alice
+    allowedOps: ["exec"]
+    allowedRoots: ["/home/alice"]
+    allowedCommands: ["./git"]
+`),
+      /bare executable name or absolute POSIX path/,
+    );
+
+    const scopedAudit = path.join(TMP_DIR, 'allowed-commands-audit.jsonl');
+    const scopedEnv = loadBackendEnv({
+      ...process.env,
+      TAILNET_CONSOLE_AUTH_MODE: 'local-dev',
+      TAILNET_CONSOLE_SSH_MODE: 'mock',
+      TAILNET_CONSOLE_PORT: '0',
+      AUDIT_LOG_PATH: scopedAudit,
+    });
+    const scopedServer = createBackendServer({ env: scopedEnv, host: '127.0.0.1', inventory: parsed });
+    const addr = await scopedServer.start();
+    try {
+      const scopedBase = `http://127.0.0.1:${addr.port}`;
+
+      const allowRes = await fetch(
+        `${scopedBase}/api/devices/restricted.tailnet-example.ts.net/exec`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ argv: ['echo', 'ok'] }),
+        },
+      );
+      assert.equal(allowRes.status, 200);
+
+      const spoofRes = await fetch(
+        `${scopedBase}/api/devices/restricted.tailnet-example.ts.net/exec`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ argv: ['/tmp/echo', 'spoof'] }),
+        },
+      );
+      assert.equal(spoofRes.status, 403);
+      const spoofBody = (await spoofRes.json()) as { error: { code: string } };
+      assert.equal(spoofBody.error.code, 'COMMAND_NOT_ALLOWED');
+
+      const closedRes = await fetch(`${scopedBase}/api/devices/closed.tailnet-example.ts.net/exec`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ argv: ['echo', 'nope'] }),
+      });
+      assert.equal(closedRes.status, 403);
+
+      await scopedServer.context.audit.flush();
+      const rawAudit = await fs.readFile(scopedAudit, 'utf8');
+      const auditEntries = rawAudit
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line) as { outcome: string; statusCode?: number; device: string });
+      assert.ok(
+        auditEntries.some(
+          (e) =>
+            e.device === 'restricted.tailnet-example.ts.net' &&
+            e.outcome === 'deny' &&
+            e.statusCode === 403,
+        ),
+      );
+    } finally {
+      await scopedServer.stop();
+    }
   });
 
   it('serves webmanifest MIME type and no-cache headers for index.html and sw.js', async () => {

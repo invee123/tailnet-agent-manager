@@ -251,6 +251,7 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
           tags: body.tags ?? pending.tags,
           allowedOps: body.allowedOps ?? ['files-read'],
           allowedRoots: body.allowedRoots ?? pending.suggestedRoots,
+          ...(body.allowedCommands !== undefined ? { allowedCommands: body.allowedCommands } : {}),
         };
         const validated = validateRemoteDeviceInput(
           hostname,

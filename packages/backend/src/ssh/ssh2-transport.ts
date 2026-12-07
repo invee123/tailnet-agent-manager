@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import { Client, type ClientChannel, type ConnectConfig } from 'ssh2';
 import {
+  assertCommandAllowed,
   buildSafePosixCommand,
   type DeviceSummary,
   type ExecResult,
@@ -9,6 +10,7 @@ import {
   quotePosixArg,
   SecurityError,
   type TmuxSessionInfo,
+  validateArgv,
   validateMagicDnsHostname,
   validateRemotePath,
   validateSessionName,
@@ -343,9 +345,11 @@ export class Ssh2Transport implements SshTransport {
     options: { cwd?: string; timeoutMs: number },
   ): Promise<ExecResult> {
     const start = Date.now();
+    const checked = validateArgv(argv);
+    assertCommandAllowed(device, checked[0]!);
     const validatedCwd =
       options.cwd !== undefined ? validateRemotePath(options.cwd, device.allowedRoots) : undefined;
-    const command = buildSafePosixCommand(argv, validatedCwd);
+    const command = buildSafePosixCommand(checked, validatedCwd);
 
     return this.withPooledConnection(device, async (conn) => {
       const result = await this.execRawCommand(conn, command, options.timeoutMs);

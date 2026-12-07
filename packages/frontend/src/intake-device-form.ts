@@ -32,6 +32,7 @@ export class IntakeDeviceForm {
   private readonly sshPortInput: HTMLInputElement;
   private readonly tagsInput: HTMLInputElement;
   private readonly rootsTextarea: HTMLTextAreaElement;
+  private readonly commandsTextarea: HTMLTextAreaElement;
   private readonly opCheckboxes: Map<DeviceOp, HTMLInputElement>;
   private readonly saveBtn: HTMLButtonElement;
   private readonly deleteBtn: HTMLButtonElement;
@@ -70,6 +71,12 @@ export class IntakeDeviceForm {
       rows: 3,
       placeholder: '/home/youruser\n/Users/youruser',
     });
+    this.commandsTextarea = el('textarea', {
+      className: 'input textarea',
+      rows: 2,
+      placeholder:
+        'Optional command allowlist (one executable per line, e.g. git, npm, rg). Leave empty to allow any command when exec is enabled.',
+    });
 
     const ops = makeOpsCheckboxes((op) => op === 'exec' || op === 'files-read');
     this.opCheckboxes = ops.map;
@@ -107,6 +114,7 @@ export class IntakeDeviceForm {
       makeField('Tags', this.tagsInput),
       makeField('Allowed Operations', ops.row),
       makeField('Allowed Roots (one absolute POSIX path per line)', this.rootsTextarea),
+      makeField('Allowed Commands (optional, one per line)', this.commandsTextarea),
       el('div', { className: 'toolbar' }, this.saveBtn, resetBtn, this.deleteBtn),
       this.statusMsgEl,
     );
@@ -172,6 +180,7 @@ export class IntakeDeviceForm {
     this.sshPortInput.value = String(device.sshPort ?? 22);
     this.tagsInput.value = device.tags.join(', ');
     this.rootsTextarea.value = device.allowedRoots.join('\n');
+    this.commandsTextarea.value = (device.allowedCommands ?? []).join('\n');
     for (const [op, cb] of this.opCheckboxes.entries()) {
       cb.checked = device.allowedOps.includes(op);
     }
@@ -191,6 +200,7 @@ export class IntakeDeviceForm {
     this.sshPortInput.value = '22';
     this.tagsInput.value = '';
     this.rootsTextarea.value = '';
+    this.commandsTextarea.value = '';
     for (const [op, cb] of this.opCheckboxes.entries()) {
       cb.checked = op === 'exec' || op === 'files-read';
     }
@@ -270,6 +280,7 @@ export class IntakeDeviceForm {
   }
 
   private async handleSubmit(): Promise<void> {
+    const allowedCommands = parseLines(this.commandsTextarea.value);
     const body = {
       displayName: this.displayNameInput.value.trim() || undefined,
       transport: 'ssh' as const,
@@ -281,6 +292,7 @@ export class IntakeDeviceForm {
         .filter(Boolean),
       allowedOps: ALL_DEVICE_OPS.filter((op) => this.opCheckboxes.get(op)?.checked),
       allowedRoots: parseLines(this.rootsTextarea.value),
+      ...(allowedCommands.length > 0 ? { allowedCommands } : {}),
     };
 
     try {

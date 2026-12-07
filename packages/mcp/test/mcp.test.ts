@@ -9,7 +9,11 @@ import { parseDevicesInventoryYaml } from '../../backend/src/config/devices.js';
 import { loadBackendEnv } from '../../backend/src/config/env.js';
 import { createBackendServer, type RunningBackendServer } from '../../backend/src/server.js';
 import { BackendClient } from '../src/backend-client.js';
-import { createTailnetConsoleMcpServer } from '../src/tools.js';
+import {
+  createTailnetConsoleMcpServer,
+  parseMcpToolFilterFromEnv,
+  READ_ONLY_MCP_TOOLS,
+} from '../src/tools.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TMP_DIR = path.join(REPO_ROOT, '.test-tmp', 'mcp-test');
@@ -111,5 +115,80 @@ describe('MCP server over backend HTTP/WS API', () => {
       arguments: { device, name: 'agent-session', input: 'uname -a\r', waitMs: 120 },
     });
     assert.match(JSON.stringify(attachRes.content), /ran: uname -a/);
+  });
+
+  it('publishes MCP tool annotations on all 7 tools', async () => {
+    const { tools } = await mcpClient.listTools();
+    const byName = new Map(tools.map((t) => [t.name, t]));
+
+    for (const roTool of ['list-devices', 'list-files', 'read-file']) {
+      assert.equal(byName.get(roTool)?.annotations?.readOnlyHint, true);
+      assert.equal(byName.get(roTool)?.annotations?.destructiveHint, false);
+    }
+    for (const destructiveTool of ['write-file', 'run-command', 'attach-session']) {
+      assert.equal(byName.get(destructiveTool)?.annotations?.readOnlyHint, false);
+      assert.equal(byName.get(destructiveTool)?.annotations?.destructiveHint, true);
+    }
+    assert.equal(byName.get('start-session')?.annotations?.readOnlyHint, false);
+    assert.equal(byName.get('start-session')?.annotations?.destructiveHint, false);
+    assert.equal(byName.get('start-session')?.annotations?.idempotentHint, true);
+  });
+
+  it('filters exposed tools via readOnly, allowedTools, disabledTools, and env parsing', async () => {
+    const apiClient = new BackendClient('http://127.0.0.1:1');
+
+    const roServer = createTailnetConsoleMcpServer(apiClient, { readOnly: true });
+    const roClient = new Client({ name: 'ro-client', version: '0.1.0' });
+    const [roClientTransport, roServerTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([roServer.connect(roServerTransport), roClient.connect(roClientTransport)]);
+    try {
+      const { tools } = await roClient.listTools();
+      assert.deepEqual(
+        tools.map((t) => t.name).sort(),
+        [...READ_ONLY_MCP_TOOLS].sort(),
+      );
+    } finally {
+      await roClient.close();
+    }
+
+    const customServer = createTailnetConsoleMcpServer(apiClient, {
+      allowedTools: ['list-devices', 'read-file', 'write-file'],
+      disabledTools: ['write-file'],
+    });
+    const customClient = new Client({ name: 'custom-client', version: '0.1.0' });
+    const [customClientTransport, customServerTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([
+      customServer.connect(customServerTransport),
+      customClient.connect(customClientTransport),
+    ]);
+    try {
+      const { tools } = await customClient.listTools();
+      assert.deepEqual(
+        tools.map((t) => t.name).sort(),
+        ['list-devices', 'read-file'],
+      );
+    } finally {
+      await customClient.close();
+    }
+
+    const parsedEnv = parseMcpToolFilterFromEnv({
+      TAILNET_CONSOLE_MCP_READ_ONLY: 'true',
+      TAILNET_CONSOLE_MCP_ALLOWED_TOOLS: 'list-devices, read-file',
+      TAILNET_CONSOLE_MCP_DISABLED_TOOLS: 'read-file',
+    });
+    assert.deepEqual(parsedEnv, {
+      readOnly: true,
+      allowedTools: ['list-devices', 'read-file'],
+      disabledTools: ['read-file'],
+    });
+
+    assert.throws(
+      () => parseMcpToolFilterFromEnv({ TAILNET_CONSOLE_MCP_READ_ONLY: 'maybe' }),
+      /Invalid boolean value/,
+    );
+    assert.throws(
+      () => parseMcpToolFilterFromEnv({ TAILNET_CONSOLE_MCP_ALLOWED_TOOLS: 'nonexistent-tool' }),
+      /Unknown MCP tool/,
+    );
   });
 });
