@@ -65,6 +65,8 @@ export interface LocalTransportOptions {
   defaultTimeoutMs?: number;
   tmuxBin?: string;
   pythonBin?: string;
+  protectedFilePaths?: readonly string[];
+  protectedDirPaths?: readonly string[];
 }
 
 function toFs(apiPath: string): string {
@@ -73,6 +75,29 @@ function toFs(apiPath: string): string {
 
 function fromFs(fsPath: string): string {
   return fsPathToLocalApiPath(fsPath);
+}
+
+async function resolveProtectedApiPath(rawFsPath: string): Promise<string> {
+  try {
+    return fromFs(await fs.realpath(rawFsPath));
+  } catch {
+    const parentFs = path.dirname(rawFsPath);
+    const base = path.basename(rawFsPath);
+    try {
+      const resolvedParent = await fs.realpath(parentFs);
+      return fromFs(path.join(resolvedParent, base));
+    } catch {
+      return fromFs(path.resolve(rawFsPath));
+    }
+  }
+}
+
+function normalizeComparePath(apiPath: string): string {
+  const trimmed = apiPath.length > 1 && apiPath.endsWith('/') ? apiPath.slice(0, -1) : apiPath;
+  if (process.platform === 'darwin' || process.platform === 'win32') {
+    return trimmed.toLowerCase();
+  }
+  return trimmed;
 }
 
 function withOptionalFlag(flags: number, flag: number | undefined): number {
@@ -228,6 +253,35 @@ export class LocalTransport implements SshTransport {
     return resolvedPath;
   }
 
+  private async assertNotProtectedPath(
+    candidateApiPath: string,
+    options?: { checkFiles?: boolean },
+  ): Promise<void> {
+    const candidate = normalizeComparePath(candidateApiPath);
+    for (const rawDir of this.options.protectedDirPaths ?? []) {
+      const resolvedDir = normalizeComparePath(await resolveProtectedApiPath(rawDir));
+      if (candidate === resolvedDir || candidate.startsWith(`${resolvedDir}/`)) {
+        throw new SecurityError(
+          'PROTECTED_CONTROL_PLANE_PATH',
+          'Access to Tailnet Console control-plane files is forbidden via the file API',
+          403,
+        );
+      }
+    }
+    if (options?.checkFiles !== false) {
+      for (const rawFile of this.options.protectedFilePaths ?? []) {
+        const resolvedFile = normalizeComparePath(await resolveProtectedApiPath(rawFile));
+        if (candidate === resolvedFile) {
+          throw new SecurityError(
+            'PROTECTED_CONTROL_PLANE_PATH',
+            'Access to Tailnet Console control-plane files is forbidden via the file API',
+            403,
+          );
+        }
+      }
+    }
+  }
+
   private async runTmux(args: string[]): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
     const tmuxBin = await resolveTmuxBinary(this.options.tmuxBin);
     try {
@@ -297,6 +351,7 @@ export class LocalTransport implements SshTransport {
     remotePath: string,
   ): Promise<{ path: string; entries: FileEntry[] }> {
     const resolvedDir = await this.resolveAllowedRealpath(device, remotePath);
+    await this.assertNotProtectedPath(resolvedDir, { checkFiles: false });
     let dirStats;
     try {
       dirStats = await fs.stat(toFs(resolvedDir));
@@ -335,6 +390,7 @@ export class LocalTransport implements SshTransport {
 
   async readFile(device: DeviceSummary, remotePath: string): Promise<ReadFileBytesResult> {
     const resolvedFile = await this.resolveAllowedRealpath(device, remotePath);
+    await this.assertNotProtectedPath(resolvedFile);
     let handle: fs.FileHandle;
     try {
       handle = await fs.open(toFs(resolvedFile), localReadFlags());
@@ -404,6 +460,7 @@ export class LocalTransport implements SshTransport {
     }
 
     const targetPath = path.posix.join(resolvedParent, baseName);
+    await this.assertNotProtectedPath(targetPath);
     let finalPath = targetPath;
 
     try {
@@ -436,6 +493,10 @@ export class LocalTransport implements SshTransport {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
         throw mapFsError(err, validated);
       }
+    }
+
+    if (finalPath !== targetPath) {
+      await this.assertNotProtectedPath(finalPath);
     }
 
     const handle = await fs.open(toFs(finalPath), localWriteFlags(), 0o644);

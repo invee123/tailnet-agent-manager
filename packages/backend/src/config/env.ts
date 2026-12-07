@@ -25,6 +25,7 @@ export interface BackendEnvConfig {
   bindRetries: number;
   bindRetryDelayMs: number;
   devicesConfigPath: string;
+  envFilePath?: string;
   pendingDevicesPath: string;
   auditLogPath: string;
   sshPrivateKeyPath?: string;
@@ -128,6 +129,7 @@ export function loadBackendEnv(
 
   const proofOverrideRaw = env.TAILSCALE_LOCALAPI_PROOF_FILE?.trim();
   const sshKeyOverrideRaw = env.SSH_PRIVATE_KEY_PATH?.trim();
+  const envFileOverrideRaw = env.TAILNET_CONSOLE_ENV_FILE?.trim();
   const homeDir = env.HOME?.trim() || os.homedir();
 
   const devicesConfigPath = expandHomePath(
@@ -158,6 +160,7 @@ export function loadBackendEnv(
       'TAILNET_CONSOLE_BIND_RETRY_MS',
     ),
     devicesConfigPath,
+    envFilePath: envFileOverrideRaw ? expandHomePath(envFileOverrideRaw, homeDir) : undefined,
     pendingDevicesPath: pendingDevicesRaw
       ? expandHomePath(pendingDevicesRaw, homeDir)
       : path.join(path.dirname(devicesConfigPath), 'pending-devices.json'),

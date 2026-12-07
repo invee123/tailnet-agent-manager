@@ -291,4 +291,128 @@ devices:
       ),
     );
   });
+
+  it('blocks file API reads and writes targeting hub control-plane paths inside allowedRoots', async () => {
+    const cpDir = path.join(TMP_DIR, 'control-plane-root');
+    const cfgDir = path.join(cpDir, 'cfg');
+    const localApiDir = path.join(cpDir, 'localapi-dir');
+    await fs.mkdir(cfgDir, { recursive: true });
+    await fs.mkdir(localApiDir, { recursive: true });
+
+    const devicesYamlPath = path.join(cfgDir, 'devices.yaml');
+    const envPath = path.join(cfgDir, 'env');
+    const sshKeyPath = path.join(cfgDir, 'id_ed25519');
+    const auditLogPath = path.join(cpDir, 'audit.jsonl');
+    const pendingPath = path.join(cfgDir, 'pending-devices.json');
+    const proofFilePath = path.join(localApiDir, 'sameuserproof-9999');
+    const symlinkToYaml = path.join(cpDir, 'yaml-alias.yaml');
+    const normalFilePath = path.join(cpDir, 'notes.txt');
+
+    const devicesYamlContent = `
+devices:
+  mac-hub.tailnet-example.ts.net:
+    displayName: "Local Mac"
+    transport: local
+    allowedOps: [files-read, files-write]
+    allowedRoots:
+      - "${cpDir}"
+`;
+    await fs.writeFile(devicesYamlPath, devicesYamlContent, 'utf8');
+    await fs.writeFile(envPath, 'TAILNET_CONSOLE_PORT=8420\n', 'utf8');
+    await fs.writeFile(sshKeyPath, 'PRIVATE_KEY_MATERIAL\n', 'utf8');
+    await fs.writeFile(auditLogPath, '', 'utf8');
+    await fs.writeFile(proofFilePath, 'proof-token\n', 'utf8');
+    await fs.writeFile(normalFilePath, 'safe-read\n', 'utf8');
+    await fs.symlink(devicesYamlPath, symlinkToYaml);
+
+    const cpEnv = loadBackendEnv({
+      TAILNET_CONSOLE_AUTH_MODE: 'local-dev',
+      TAILNET_CONSOLE_SSH_MODE: 'ssh2',
+      TAILNET_CONSOLE_PORT: '0',
+      DEVICES_CONFIG_PATH: devicesYamlPath,
+      TAILNET_CONSOLE_ENV_FILE: envPath,
+      PENDING_DEVICES_PATH: pendingPath,
+      AUDIT_LOG_PATH: auditLogPath,
+      SSH_PRIVATE_KEY_PATH: sshKeyPath,
+      TAILSCALE_LOCALAPI_DIR: localApiDir,
+    });
+    const cpServer = createBackendServer({
+      env: cpEnv,
+      host: '127.0.0.1',
+      inventory: parseDevicesInventoryYaml(devicesYamlContent),
+    });
+    const addr = await cpServer.start();
+    const cpBase = `http://127.0.0.1:${addr.port}`;
+
+    try {
+      const dev = 'mac-hub.tailnet-example.ts.net';
+      const protectedReadTargets = [
+        devicesYamlPath,
+        envPath,
+        sshKeyPath,
+        auditLogPath,
+        symlinkToYaml,
+        proofFilePath,
+      ];
+      if (process.platform === 'darwin' || process.platform === 'win32') {
+        protectedReadTargets.push(path.join(cfgDir, 'DEVICES.YAML'));
+      }
+
+      for (const target of protectedReadTargets) {
+        const readRes = await fetch(
+          `${cpBase}/api/devices/${dev}/files/read?path=${encodeURIComponent(target)}`,
+        );
+        assert.equal(readRes.status, 403, `Expected 403 reading ${target}`);
+        const body = (await readRes.json()) as { error: { code: string } };
+        assert.equal(body.error.code, 'PROTECTED_CONTROL_PLANE_PATH');
+      }
+
+      const listLocalApiRes = await fetch(
+        `${cpBase}/api/devices/${dev}/files?path=${encodeURIComponent(localApiDir)}`,
+      );
+      assert.equal(listLocalApiRes.status, 403);
+      const listBody = (await listLocalApiRes.json()) as { error: { code: string } };
+      assert.equal(listBody.error.code, 'PROTECTED_CONTROL_PLANE_PATH');
+
+      const protectedWriteTargets = [
+        devicesYamlPath,
+        envPath,
+        sshKeyPath,
+        auditLogPath,
+        pendingPath,
+        symlinkToYaml,
+        proofFilePath,
+      ];
+      if (process.platform === 'darwin' || process.platform === 'win32') {
+        protectedWriteTargets.push(path.join(cfgDir, 'DEVICES.YAML'));
+      }
+
+      for (const target of protectedWriteTargets) {
+        const writeRes = await fetch(`${cpBase}/api/devices/${dev}/files/write`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path: target, content: 'pwned\n' }),
+        });
+        assert.equal(writeRes.status, 403, `Expected 403 writing ${target}`);
+        const body = (await writeRes.json()) as { error: { code: string } };
+        assert.equal(body.error.code, 'PROTECTED_CONTROL_PLANE_PATH');
+      }
+
+      assert.equal(await fs.readFile(devicesYamlPath, 'utf8'), devicesYamlContent);
+
+      const okReadRes = await fetch(
+        `${cpBase}/api/devices/${dev}/files/read?path=${encodeURIComponent(normalFilePath)}`,
+      );
+      assert.equal(okReadRes.status, 200);
+      const okWriteRes = await fetch(`${cpBase}/api/devices/${dev}/files/write`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: normalFilePath, content: 'updated-safe\n' }),
+      });
+      assert.equal(okWriteRes.status, 200);
+      assert.equal(await fs.readFile(normalFilePath, 'utf8'), 'updated-safe\n');
+    } finally {
+      await cpServer.stop();
+    }
+  });
 });

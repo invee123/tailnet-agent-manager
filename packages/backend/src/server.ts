@@ -1,5 +1,6 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import path from 'node:path';
 import { SecurityError, type TailscaleIdentity, validateBindAddress } from '@tailnet-console/shared';
 import { AuditLogger } from './audit/audit-logger.js';
 import {
@@ -70,6 +71,20 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
   const registrationStore = options.registrationStore ?? new RegistrationStore();
   const allowPeerDiscovery =
     options.env.authMode === 'tailscale-whois' || options.localApiClient !== undefined;
+  const protectedFilePaths = Array.from(
+    new Set(
+      [
+        options.env.devicesConfigPath,
+        options.env.pendingDevicesPath,
+        options.env.auditLogPath,
+        path.join(path.dirname(options.env.devicesConfigPath), 'env'),
+        options.env.envFilePath,
+        options.env.sshPrivateKeyPath,
+        options.env.tailscaleLocalApiProofFile,
+      ].filter((p): p is string => Boolean(p)),
+    ),
+  );
+  const protectedDirPaths = [options.env.tailscaleLocalApiDir];
   const transport: SshTransport =
     options.transport ??
     (options.env.sshMode === 'mock'
@@ -83,6 +98,8 @@ export function createBackendServer(options: CreateBackendServerOptions): Runnin
           }),
           local: new LocalTransport({
             defaultTimeoutMs: options.inventory.defaults.commandTimeoutMs,
+            protectedFilePaths,
+            protectedDirPaths,
           }),
         }));
 
