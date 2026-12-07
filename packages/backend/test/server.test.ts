@@ -6,6 +6,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
+import { SecurityError } from '@tailnet-console/shared';
 import {
   loadDevicesInventory,
   parseDevicesInventoryYaml,
@@ -14,6 +15,7 @@ import {
 import { loadBackendEnv } from '../src/config/env.js';
 import { serveStaticAsset } from '../src/routes/static.js';
 import { createBackendServer, type RunningBackendServer } from '../src/server.js';
+import { classifySshConnectError } from '../src/ssh/ssh2-transport.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const TMP_DIR = path.join(REPO_ROOT, '.test-tmp', 'backend-test');
@@ -386,5 +388,33 @@ devices:
     assert.equal(indexRes.handled, true);
     assert.equal(indexRes.status, 200);
     assert.equal(indexRes.headers['Cache-Control'], 'no-cache');
+  });
+
+  it('classifies ssh2 connect failures into actionable SecurityError codes', () => {
+    const timeoutErr = Object.assign(new Error('Timed out while waiting for handshake'), {
+      level: 'client-timeout',
+    });
+    const classifiedTimeout = classifySshConnectError(timeoutErr, 'mac.tailnet.ts.net', 10_000);
+    assert.equal(classifiedTimeout.statusCode, 504);
+    assert.equal(classifiedTimeout.code, 'SSH_CONNECT_TIMEOUT');
+    assert.match(classifiedTimeout.message, /timed out after 10s/);
+
+    const refusedErr = Object.assign(new Error('connect ECONNREFUSED 100.64.0.2:22'), {
+      code: 'ECONNREFUSED',
+      level: 'client-socket',
+    });
+    const classifiedRefused = classifySshConnectError(refusedErr, 'mac.tailnet.ts.net', 10_000);
+    assert.equal(classifiedRefused.statusCode, 502);
+    assert.equal(classifiedRefused.code, 'SSH_UNREACHABLE');
+
+    const authErr = Object.assign(new Error('All configured authentication methods failed'), {
+      level: 'client-authentication',
+    });
+    const classifiedAuth = classifySshConnectError(authErr, 'mac.tailnet.ts.net', 10_000);
+    assert.equal(classifiedAuth.statusCode, 502);
+    assert.equal(classifiedAuth.code, 'SSH_AUTH_FAILED');
+
+    const passthrough = new SecurityError('HOST_KEY_NOT_FOUND', 'missing key', 503);
+    assert.equal(classifySshConnectError(passthrough, 'mac.tailnet.ts.net', 10_000), passthrough);
   });
 });

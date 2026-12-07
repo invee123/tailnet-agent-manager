@@ -67,6 +67,55 @@ interface CachedHostKeys {
   expiresAt: number;
 }
 
+export function classifySshConnectError(
+  err: unknown,
+  hostname: string,
+  timeoutMs: number,
+): SecurityError {
+  if (err instanceof SecurityError) {
+    return err;
+  }
+  const errObj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : {};
+  const level = typeof errObj.level === 'string' ? errObj.level : undefined;
+  const code = typeof errObj.code === 'string' ? errObj.code : undefined;
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof errObj.message === 'string'
+        ? errObj.message
+        : String(err);
+
+  if (level === 'client-timeout' || code === 'ETIMEDOUT' || /timed out/i.test(message)) {
+    const secs = Math.max(1, Math.round(timeoutMs / 1000));
+    return new SecurityError(
+      'SSH_CONNECT_TIMEOUT',
+      `SSH connection to "${hostname}" timed out after ${secs}s (host may be asleep or unreachable)`,
+      504,
+    );
+  }
+  if (
+    code === 'ECONNREFUSED' ||
+    code === 'EHOSTUNREACH' ||
+    code === 'ENETUNREACH' ||
+    code === 'ECONNRESET' ||
+    code === 'ENOTFOUND' ||
+    level === 'client-socket'
+  ) {
+    return new SecurityError(
+      'SSH_UNREACHABLE',
+      `SSH target "${hostname}" is unreachable (${code ?? 'connection failed'})`,
+      502,
+    );
+  }
+  if (level === 'client-authentication' || /authentication/i.test(message)) {
+    return new SecurityError('SSH_AUTH_FAILED', `SSH authentication failed for "${hostname}"`, 502);
+  }
+  if (/handshake/i.test(message) || /host.*verif/i.test(message)) {
+    return new SecurityError('SSH_HANDSHAKE_FAILED', `SSH handshake failed for "${hostname}"`, 502);
+  }
+  return new SecurityError('SSH_CONNECTION_FAILED', `SSH connection failed for "${hostname}"`, 502);
+}
+
 export class Ssh2Transport implements SshTransport {
   private cachedPrivateKey?: Buffer;
   private readonly pool = new Map<string, PooledConnection>();
@@ -178,7 +227,7 @@ export class Ssh2Transport implements SshTransport {
         if (!settled) {
           settled = true;
           conn.end();
-          reject(err);
+          reject(classifySshConnectError(err, hostname, this.options.connectTimeoutMs));
         }
       });
 

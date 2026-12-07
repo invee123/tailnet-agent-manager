@@ -24,6 +24,7 @@ export class FilesView {
   private deviceSelectionSeq = 0;
   private isVisible = false;
   private dirty = false;
+  private listAbortController: AbortController | null = null;
 
   private readonly pathInput: HTMLInputElement;
   private readonly upBtn: HTMLButtonElement;
@@ -160,6 +161,8 @@ export class FilesView {
 
   setDevice(device: DeviceSummary | null): void {
     this.deviceSelectionSeq += 1;
+    this.listAbortController?.abort();
+    this.listAbortController = null;
     this.device = device;
     this.modalBackdrop.classList.add('hidden');
     if (!device) {
@@ -244,9 +247,16 @@ export class FilesView {
     if (!this.device || !this.device.allowedOps.includes('files-read')) return;
     const targetHostname = this.device.hostname;
     const selectionSeq = this.deviceSelectionSeq;
+    this.listAbortController?.abort();
+    const controller = new AbortController();
+    this.listAbortController = controller;
     try {
-      const data = await listFiles(targetHostname, remotePath);
-      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+      const data = await listFiles(targetHostname, remotePath, controller.signal);
+      if (
+        controller.signal.aborted ||
+        this.device?.hostname !== targetHostname ||
+        selectionSeq !== this.deviceSelectionSeq
+      ) {
         return;
       }
       this.dirty = false;
@@ -254,10 +264,19 @@ export class FilesView {
       this.pathInput.value = data.path;
       this.renderEntries(data.entries);
     } catch (err) {
-      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        this.device?.hostname !== targetHostname ||
+        selectionSeq !== this.deviceSelectionSeq
+      ) {
         return;
       }
       this.onError(err instanceof Error ? err.message : 'Failed to list files');
+    } finally {
+      if (this.listAbortController === controller) {
+        this.listAbortController = null;
+      }
     }
   }
 

@@ -23,6 +23,7 @@ export class TerminalView {
   private sessions: TmuxSessionInfo[] = [];
   private deviceSelectionSeq = 0;
   private autoReconnectPending = false;
+  private sessionsAbortController: AbortController | null = null;
   private readonly terminal: Terminal;
   private readonly fitAddon: FitAddon;
   private readonly resizeObserver: ResizeObserver;
@@ -129,6 +130,8 @@ export class TerminalView {
   setDevice(device: DeviceSummary | null): void {
     this.deviceSelectionSeq += 1;
     this.autoReconnectPending = false;
+    this.sessionsAbortController?.abort();
+    this.sessionsAbortController = null;
     this.detach();
     this.device = device;
     this.sessions = [];
@@ -210,9 +213,16 @@ export class TerminalView {
     if (!this.device || !this.device.allowedOps.includes('sessions')) return;
     const targetHostname = this.device.hostname;
     const selectionSeq = this.deviceSelectionSeq;
+    this.sessionsAbortController?.abort();
+    const controller = new AbortController();
+    this.sessionsAbortController = controller;
     try {
-      const sessions = await listSessions(targetHostname);
-      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+      const sessions = await listSessions(targetHostname, controller.signal);
+      if (
+        controller.signal.aborted ||
+        this.device?.hostname !== targetHostname ||
+        selectionSeq !== this.deviceSelectionSeq
+      ) {
         return;
       }
       if (!options?.silent) {
@@ -239,7 +249,12 @@ export class TerminalView {
         this.statusBadge.textContent = 'Disconnected';
       }
     } catch (err) {
-      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof DOMException && err.name === 'AbortError') ||
+        this.device?.hostname !== targetHostname ||
+        selectionSeq !== this.deviceSelectionSeq
+      ) {
         return;
       }
       if (options?.autoReconnect) {
@@ -250,6 +265,10 @@ export class TerminalView {
       }
       if (!options?.silent) {
         this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
+      }
+    } finally {
+      if (this.sessionsAbortController === controller) {
+        this.sessionsAbortController = null;
       }
     }
   }

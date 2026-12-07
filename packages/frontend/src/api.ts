@@ -26,7 +26,7 @@ function jsonRequestInit(method: string, body: unknown): RequestInit {
 async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers);
   headers.set('X-Tailnet-Console-Client', 'web');
-  const res = await fetch(url, { ...init, headers });
+  const res = await fetch(url, { cache: 'no-store', ...init, headers });
   const text = await res.text();
   let parsed: unknown;
   try {
@@ -117,10 +117,11 @@ export async function testPendingRegistration(
   ).result;
 }
 
-export async function listSessions(device: string): Promise<TmuxSessionInfo[]> {
+export async function listSessions(device: string, signal?: AbortSignal): Promise<TmuxSessionInfo[]> {
   return (
     await fetchJson<{ sessions: TmuxSessionInfo[] }>(
       `/api/devices/${encodeURIComponent(device)}/sessions`,
+      signal ? { signal } : undefined,
     )
   ).sessions;
 }
@@ -139,10 +140,15 @@ export async function killSession(device: string, name: string): Promise<void> {
   );
 }
 
-export async function listFiles(device: string, remotePath: string): Promise<FileListResponse> {
+export async function listFiles(
+  device: string,
+  remotePath: string,
+  signal?: AbortSignal,
+): Promise<FileListResponse> {
   const params = new URLSearchParams({ path: remotePath });
   return fetchJson<FileListResponse>(
     `/api/devices/${encodeURIComponent(device)}/files?${params.toString()}`,
+    signal ? { signal } : undefined,
   );
 }
 
