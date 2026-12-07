@@ -30,17 +30,29 @@ const connectionsModalBackdrop = byId<HTMLDivElement>('connections-modal-backdro
 const connectionsModalCloseBtn = byId<HTMLButtonElement>('connections-modal-close-btn');
 const connectionsModalBody = byId<HTMLDivElement>('connections-modal-body');
 
+let errorTimer: number | null = null;
+
+function clearError(): void {
+  if (errorTimer !== null) {
+    window.clearTimeout(errorTimer);
+    errorTimer = null;
+  }
+  errorBanner.textContent = '';
+  errorBanner.classList.add('hidden');
+}
+
 function showError(message: string): void {
+  if (errorTimer !== null) {
+    window.clearTimeout(errorTimer);
+  }
   errorBanner.textContent = message;
   errorBanner.classList.remove('hidden');
-  window.setTimeout(() => {
-    if (errorBanner.textContent === message) {
-      errorBanner.classList.add('hidden');
-    }
+  errorTimer = window.setTimeout(() => {
+    clearError();
   }, 8000);
 }
 
-const terminalView = new TerminalView(panelTerminal, showError);
+const terminalView = new TerminalView(panelTerminal, showError, undefined, clearError);
 const filesView = new FilesView(panelFiles, showError);
 
 async function refreshInventoryState(): Promise<void> {
@@ -57,6 +69,7 @@ async function refreshInventoryState(): Promise<void> {
 const intakeView = new DeviceIntakeView(connectionsModalBody, showError, refreshInventoryState);
 
 function selectDevice(device: DeviceSummary | null): void {
+  clearError();
   if (!device) {
     activeDeviceBadge.textContent = 'No device selected';
     activeDeviceBadge.classList.add('muted');
@@ -81,7 +94,10 @@ async function removeDevice(device: DeviceSummary): Promise<void> {
   }
 }
 
-const picker = new DevicePicker(deviceListEl, selectDevice, removeDevice);
+const picker = new DevicePicker(deviceListEl, selectDevice, removeDevice, (device) => {
+  terminalView.updateDevice(device);
+  filesView.updateDevice(device);
+});
 
 function switchTab(tab: 'terminal' | 'files'): void {
   const isTerm = tab === 'terminal';
@@ -90,6 +106,7 @@ function switchTab(tab: 'terminal' | 'files'): void {
   tabFiles.classList.toggle('active', isFiles);
   panelTerminal.classList.toggle('hidden', !isTerm);
   panelFiles.classList.toggle('hidden', !isFiles);
+  filesView.setVisible(isFiles);
   if (isTerm) {
     terminalView.fit();
   }

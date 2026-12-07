@@ -78,7 +78,7 @@ export class IntakeDeviceForm {
         'Optional command allowlist (one executable per line, e.g. git, npm, rg). Leave empty to allow any command when exec is enabled.',
     });
 
-    const ops = makeOpsCheckboxes((op) => op === 'exec' || op === 'files-read');
+    const ops = makeOpsCheckboxes(() => true);
     this.opCheckboxes = ops.map;
 
     this.saveBtn = el('button', { type: 'submit', className: 'btn primary', text: 'Add Remote Device' });
@@ -201,8 +201,8 @@ export class IntakeDeviceForm {
     this.tagsInput.value = '';
     this.rootsTextarea.value = '';
     this.commandsTextarea.value = '';
-    for (const [op, cb] of this.opCheckboxes.entries()) {
-      cb.checked = op === 'exec' || op === 'files-read';
+    for (const [, cb] of this.opCheckboxes.entries()) {
+      cb.checked = true;
     }
     this.saveBtn.textContent = 'Add Remote Device';
     this.deleteBtn.classList.add('hidden');

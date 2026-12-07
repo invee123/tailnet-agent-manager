@@ -125,12 +125,10 @@ describe('MCP server over backend HTTP/WS API', () => {
       assert.equal(byName.get(roTool)?.annotations?.readOnlyHint, true);
       assert.equal(byName.get(roTool)?.annotations?.destructiveHint, false);
     }
-    for (const destructiveTool of ['write-file', 'run-command', 'attach-session']) {
+    for (const destructiveTool of ['write-file', 'run-command', 'start-session', 'attach-session']) {
       assert.equal(byName.get(destructiveTool)?.annotations?.readOnlyHint, false);
       assert.equal(byName.get(destructiveTool)?.annotations?.destructiveHint, true);
     }
-    assert.equal(byName.get('start-session')?.annotations?.readOnlyHint, false);
-    assert.equal(byName.get('start-session')?.annotations?.destructiveHint, false);
     assert.equal(byName.get('start-session')?.annotations?.idempotentHint, true);
   });
 

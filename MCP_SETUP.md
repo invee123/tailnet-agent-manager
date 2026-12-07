@@ -257,7 +257,7 @@ You have access to the `tailnet-console` MCP server to inspect and manage Tailsc
 
 ### Tool Annotations, Client Filtering & `allowedCommands` Guardrails
 
-- **Standard MCP Tool Annotations:** `list-devices`, `list-files`, and `read-file` advertise `readOnlyHint: true` (`destructiveHint: false`); `write-file`, `run-command`, and `attach-session` advertise `destructiveHint: true`; `start-session` advertises `readOnlyHint: false, destructiveHint: false, idempotentHint: true`. MCP clients can use these hints to auto-approve safe reads while requiring confirmation on mutations.
+- **Standard MCP Tool Annotations:** `list-devices`, `list-files`, and `read-file` advertise `readOnlyHint: true` (`destructiveHint: false`); `write-file`, `run-command`, `start-session`, and `attach-session` advertise `readOnlyHint: false` (`destructiveHint: true`). MCP clients can use these hints to auto-approve safe reads while requiring confirmation on writes, commands, and terminal sessions.
 - **MCP-Side Tool Filtering (Env Vars):**
   - `TAILNET_CONSOLE_MCP_READ_ONLY=1` (`true`/`yes`): exposes only `list-devices`, `list-files`, and `read-file` (ideal for experimental or untrusted local models).
   - `TAILNET_CONSOLE_MCP_ALLOWED_TOOLS=list-devices,read-file,list-files`: comma-separated allowlist of MCP tool names to register.

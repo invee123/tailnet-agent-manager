@@ -279,9 +279,9 @@ export function createTailnetConsoleMcpServer(
         },
         annotations: {
           readOnlyHint: false,
-          destructiveHint: false,
+          destructiveHint: true,
           idempotentHint: true,
-          openWorldHint: false,
+          openWorldHint: true,
         },
       },
       async ({ device, name, cwd }) => {

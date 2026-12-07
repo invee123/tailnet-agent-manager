@@ -41,6 +41,7 @@ export class TerminalView {
     container: HTMLElement,
     private readonly onError: (message: string) => void,
     private readonly lastSessionStore: LastSessionStore = new LastSessionStore(),
+    private readonly onClearError?: () => void,
   ) {
     this.sessionSelect = el('select', {
       className: 'select',
@@ -156,6 +157,27 @@ export class TerminalView {
     void this.refreshSessions({ autoReconnect: willTryAutoReconnect });
   }
 
+  updateDevice(device: DeviceSummary): void {
+    if (this.device?.hostname !== device.hostname) return;
+    const prevCanSessions = this.device.allowedOps.includes('sessions');
+    const canSessions = device.allowedOps.includes('sessions');
+    this.device = device;
+    this.attachBtn.disabled = !canSessions;
+    this.killBtn.disabled = !canSessions;
+    this.refreshBtn.disabled = !canSessions;
+    this.syncReconnectControls();
+
+    if (!canSessions) {
+      this.detach();
+      this.statusBadge.textContent = 'sessions op disabled';
+      return;
+    }
+    if (!prevCanSessions && canSessions) {
+      this.statusBadge.textContent = 'Disconnected';
+      void this.refreshSessions();
+    }
+  }
+
   fit(): void {
     if (this.termContainer.clientWidth === 0 || this.termContainer.clientHeight === 0) {
       return;
@@ -181,7 +203,10 @@ export class TerminalView {
       !canSessions || !lastSession || this.activeSession === lastSession;
   }
 
-  private async refreshSessions(options?: { autoReconnect?: boolean }): Promise<void> {
+  private async refreshSessions(options?: {
+    autoReconnect?: boolean;
+    silent?: boolean;
+  }): Promise<void> {
     if (!this.device || !this.device.allowedOps.includes('sessions')) return;
     const targetHostname = this.device.hostname;
     const selectionSeq = this.deviceSelectionSeq;
@@ -189,6 +214,9 @@ export class TerminalView {
       const sessions = await listSessions(targetHostname);
       if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
         return;
+      }
+      if (!options?.silent) {
+        this.onClearError?.();
       }
       this.renderSessions(sessions);
 
@@ -220,7 +248,9 @@ export class TerminalView {
       if (!this.socket && !this.activeSession) {
         this.statusBadge.textContent = 'Disconnected';
       }
-      this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
+      if (!options?.silent) {
+        this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
+      }
     }
   }
 
@@ -294,12 +324,14 @@ export class TerminalView {
 
     const ws = new WebSocket(url);
     this.socket = ws;
+    let receivedServerError = false;
 
     ws.addEventListener('message', (event) => {
       if (this.socket !== ws || typeof event.data !== 'string') return;
       const msg = parseTerminalServerMessage(event.data);
       if (!msg) return;
       if (msg.type === 'ready') {
+        this.onClearError?.();
         this.lastSessionStore.set(deviceHostname, msg.session);
         this.activeSession = msg.session;
         this.sessionInput.value = msg.session;
@@ -308,7 +340,7 @@ export class TerminalView {
         if (this.termContainer.clientWidth > 0 && this.termContainer.clientHeight > 0) {
           this.terminal.focus();
         }
-        void this.refreshSessions();
+        void this.refreshSessions({ silent: true });
       } else if (msg.type === 'output') {
         this.terminal.write(msg.data);
       } else if (msg.type === 'exit') {
@@ -316,6 +348,7 @@ export class TerminalView {
         this.detach();
         void this.refreshSessions();
       } else if (msg.type === 'error') {
+        receivedServerError = true;
         this.onError(msg.message);
         this.terminal.writeln(`\r\n[error] ${msg.message}`);
       }
@@ -332,6 +365,7 @@ export class TerminalView {
     });
 
     ws.addEventListener('error', () => {
+      if (this.socket !== ws || receivedServerError) return;
       this.onError(`WebSocket error attaching to ${session}`);
     });
   }

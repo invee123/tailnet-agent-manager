@@ -1,4 +1,4 @@
-import type { DeviceSummary, FileEntry } from '@tailnet-console/shared';
+import { type DeviceSummary, type FileEntry, isPathWithinRoots } from '@tailnet-console/shared';
 import { downloadFileUrl, listFiles, readFile, uploadFile, writeFile } from './api.js';
 import { el } from './dom.js';
 
@@ -21,6 +21,9 @@ function joinPosixPath(dir: string, name: string): string {
 export class FilesView {
   private device: DeviceSummary | null = null;
   private currentPath = '/';
+  private deviceSelectionSeq = 0;
+  private isVisible = false;
+  private dirty = false;
 
   private readonly pathInput: HTMLInputElement;
   private readonly upBtn: HTMLButtonElement;
@@ -147,10 +150,20 @@ export class FilesView {
     container.append(toolbar, wrap, this.modalBackdrop);
   }
 
+  setVisible(visible: boolean): void {
+    this.isVisible = visible;
+    if (visible && this.dirty && this.device && this.device.allowedOps.includes('files-read')) {
+      this.dirty = false;
+      void this.navigate(this.currentPath);
+    }
+  }
+
   setDevice(device: DeviceSummary | null): void {
+    this.deviceSelectionSeq += 1;
     this.device = device;
     this.modalBackdrop.classList.add('hidden');
     if (!device) {
+      this.dirty = false;
       this.upBtn.disabled = true;
       this.goBtn.disabled = true;
       this.refreshBtn.disabled = true;
@@ -173,10 +186,54 @@ export class FilesView {
     this.pathInput.value = this.currentPath;
 
     if (!canRead) {
+      this.dirty = false;
       this.renderEmptyMessage(`"files-read" op is disabled for ${device.hostname}`);
       return;
     }
-    void this.navigate(this.currentPath);
+    if (this.isVisible) {
+      this.dirty = false;
+      void this.navigate(this.currentPath);
+    } else {
+      this.dirty = true;
+      this.tbody.replaceChildren();
+    }
+  }
+
+  updateDevice(device: DeviceSummary): void {
+    if (this.device?.hostname !== device.hostname) return;
+    const prevCanRead = this.device.allowedOps.includes('files-read');
+    this.device = device;
+    const canRead = device.allowedOps.includes('files-read');
+    const canWrite = device.allowedOps.includes('files-write');
+    this.upBtn.disabled = !canRead;
+    this.goBtn.disabled = !canRead;
+    this.refreshBtn.disabled = !canRead;
+    this.newFileBtn.disabled = !canWrite;
+    this.uploadBtn.disabled = !canWrite;
+
+    if (!canRead) {
+      this.dirty = false;
+      this.renderEmptyMessage(`"files-read" op is disabled for ${device.hostname}`);
+      return;
+    }
+
+    const firstRoot = device.allowedRoots[0];
+    const rootChanged =
+      firstRoot !== undefined &&
+      (!isPathWithinRoots(this.currentPath, device.allowedRoots) ||
+        (this.currentPath === '/' && firstRoot !== '/'));
+    if (rootChanged) {
+      this.currentPath = firstRoot;
+      this.pathInput.value = this.currentPath;
+      this.dirty = true;
+    } else if (!prevCanRead) {
+      this.dirty = true;
+    }
+
+    if (this.isVisible && this.dirty) {
+      this.dirty = false;
+      void this.navigate(this.currentPath);
+    }
   }
 
   private renderEmptyMessage(message: string): void {
@@ -185,12 +242,21 @@ export class FilesView {
 
   async navigate(remotePath: string): Promise<void> {
     if (!this.device || !this.device.allowedOps.includes('files-read')) return;
+    const targetHostname = this.device.hostname;
+    const selectionSeq = this.deviceSelectionSeq;
     try {
-      const data = await listFiles(this.device.hostname, remotePath);
+      const data = await listFiles(targetHostname, remotePath);
+      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+        return;
+      }
+      this.dirty = false;
       this.currentPath = data.path;
       this.pathInput.value = data.path;
       this.renderEntries(data.entries);
     } catch (err) {
+      if (this.device?.hostname !== targetHostname || selectionSeq !== this.deviceSelectionSeq) {
+        return;
+      }
       this.onError(err instanceof Error ? err.message : 'Failed to list files');
     }
   }

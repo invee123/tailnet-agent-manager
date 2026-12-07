@@ -37,6 +37,7 @@ export class DevicePicker {
     private readonly container: HTMLElement,
     private readonly onSelect: (device: DeviceSummary | null) => void,
     private readonly onRemove: (device: DeviceSummary) => void | Promise<void>,
+    private readonly onUpdateSelected?: (device: DeviceSummary) => void,
   ) {}
 
   setDevices(devices: DeviceSummary[]): void {
@@ -52,6 +53,7 @@ export class DevicePicker {
       const stillPresent = devices.find((d) => d.hostname === this.selectedHostname);
       if (stillPresent) {
         this.render();
+        this.onUpdateSelected?.(stillPresent);
         return;
       }
       if (devices[0]) {
