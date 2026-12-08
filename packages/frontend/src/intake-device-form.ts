@@ -8,6 +8,35 @@ import {
 import { addDevice, deleteDevice, listTailscalePeers, updateDevice } from './api.js';
 import { el, makeChip, makeField, makeInput, makeOpsCheckboxes, parseLines } from './dom.js';
 
+const ICONS = {
+  cpu: 'M9 2v2|M15 2v2|M9 20v2|M15 20v2|M2 9h2|M2 15h2|M20 9h2|M20 15h2|M6 6h12v12H6z|M10 10h4v4h-4z',
+} as const;
+
+function svgIcon(pathData: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of pathData.split('|')) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function markRequired(field: HTMLLabelElement): void {
+  field
+    .querySelector('.field-label')
+    ?.append(el('span', { className: 'intake-req', text: ' *', title: 'Required' }));
+}
+
 function defaultRootsForOs(osName: string, sshUser: string): string[] {
   const lower = osName.toLowerCase();
   const user = sshUser || 'user';
@@ -24,6 +53,7 @@ export class IntakeDeviceForm {
   private editingHostname: string | null = null;
 
   private readonly peersWrap: HTMLDivElement;
+  private readonly scanBtn: HTMLButtonElement;
   private readonly formTitleEl: HTMLHeadingElement;
   private readonly editSelectEl: HTMLSelectElement;
   private readonly hostnameInput: HTMLInputElement;
@@ -37,12 +67,14 @@ export class IntakeDeviceForm {
   private readonly saveBtn: HTMLButtonElement;
   private readonly deleteBtn: HTMLButtonElement;
   private readonly statusMsgEl: HTMLDivElement;
+  private readonly hostnameErrorEl: HTMLDivElement;
+  private readonly sshUserErrorEl: HTMLDivElement;
 
   constructor(
     private readonly onError: (message: string) => void,
     private readonly onInventoryChanged: () => Promise<void>,
   ) {
-    this.peersWrap = el('div', { className: 'peer-grid' });
+    this.peersWrap = el('div', { className: 'peer-grid intake-peer-grid' });
     this.formTitleEl = el('h4', { text: 'Add Remote SSH Device' });
     this.editSelectEl = el('select', {
       className: 'select',
@@ -59,11 +91,9 @@ export class IntakeDeviceForm {
       },
     });
 
-    this.hostnameInput = makeInput('MagicDNS hostname (e.g. linux-box.tailnet.ts.net)', {
-      required: true,
-    });
+    this.hostnameInput = makeInput('MagicDNS hostname (e.g. linux-box.tailnet.ts.net)');
     this.displayNameInput = makeInput('Display name (optional)');
-    this.sshUserInput = makeInput('SSH username (e.g. youruser)', { required: true });
+    this.sshUserInput = makeInput('SSH username (e.g. youruser)');
     this.sshPortInput = makeInput('22', { type: 'number', min: '1', max: '65535', value: '22' });
     this.tagsInput = makeInput('Tags comma-separated (e.g. linux, gpu)');
     this.rootsTextarea = el('textarea', {
@@ -94,7 +124,30 @@ export class IntakeDeviceForm {
       text: 'Remove Device',
       on: { click: () => void this.handleDelete() },
     });
-    this.statusMsgEl = el('div', { className: 'muted-text' });
+    this.statusMsgEl = el('div', { className: 'muted-text intake-form-status' });
+    this.hostnameErrorEl = el('div', {
+      className: 'intake-field-error hidden',
+      text: 'Hostname is required — use the MagicDNS name, e.g. node.tailnet.ts.net.',
+    });
+    this.sshUserErrorEl = el('div', {
+      className: 'intake-field-error hidden',
+      text: 'SSH user is required — the account to log in as on the remote node.',
+    });
+    this.hostnameInput.addEventListener('input', () => this.clearFieldError(this.hostnameInput, this.hostnameErrorEl));
+    this.sshUserInput.addEventListener('input', () => this.clearFieldError(this.sshUserInput, this.sshUserErrorEl));
+
+    const hostnameField = makeField('MagicDNS Hostname', this.hostnameInput);
+    markRequired(hostnameField);
+    hostnameField.append(this.hostnameErrorEl);
+    const sshUserField = makeField('SSH User', this.sshUserInput);
+    markRequired(sshUserField);
+    sshUserField.append(this.sshUserErrorEl);
+    const opsField = makeField('Allowed Operations', ops.row);
+    opsField.classList.add('intake-field-wide');
+    const rootsField = makeField('Allowed Roots (one absolute POSIX path per line)', this.rootsTextarea);
+    rootsField.classList.add('intake-field-wide');
+    const commandsField = makeField('Allowed Commands (optional, one per line)', this.commandsTextarea);
+    commandsField.classList.add('intake-field-wide');
 
     const form = el(
       'form',
@@ -107,17 +160,24 @@ export class IntakeDeviceForm {
           },
         },
       },
-      makeField('MagicDNS Hostname', this.hostnameInput),
+      hostnameField,
       makeField('Display Name', this.displayNameInput),
-      makeField('SSH User', this.sshUserInput),
+      sshUserField,
       makeField('SSH Port', this.sshPortInput),
       makeField('Tags', this.tagsInput),
-      makeField('Allowed Operations', ops.row),
-      makeField('Allowed Roots (one absolute POSIX path per line)', this.rootsTextarea),
-      makeField('Allowed Commands (optional, one per line)', this.commandsTextarea),
+      opsField,
+      rootsField,
+      commandsField,
       el('div', { className: 'toolbar' }, this.saveBtn, resetBtn, this.deleteBtn),
       this.statusMsgEl,
     );
+
+    this.scanBtn = el('button', {
+      type: 'button',
+      className: 'btn small',
+      text: 'Scan Tailscale Peers',
+      on: { click: () => void this.scanPeers() },
+    });
 
     this.element = el(
       'section',
@@ -125,13 +185,16 @@ export class IntakeDeviceForm {
       el(
         'div',
         { className: 'section-header' },
-        el('h3', { text: 'Tailscale Peer Discovery & Manual Config' }),
-        el('button', {
-          type: 'button',
-          className: 'btn small',
-          text: 'Scan Tailscale Peers',
-          on: { click: () => void this.scanPeers() },
-        }),
+        el(
+          'div',
+          { className: 'intake-section-heading' },
+          el('h3', { text: 'Tailscale Peer Discovery & Manual Config' }),
+          el('p', {
+            className: 'muted-text',
+            text: 'Scan the tailnet for machines to enroll, or configure a remote SSH device by hand.',
+          }),
+        ),
+        this.scanBtn,
       ),
       this.peersWrap,
       el('div', { className: 'section-header' }, this.formTitleEl, this.editSelectEl),
@@ -186,7 +249,8 @@ export class IntakeDeviceForm {
     }
     this.saveBtn.textContent = 'Save Changes';
     this.deleteBtn.classList.remove('hidden');
-    this.statusMsgEl.textContent = '';
+    this.setStatus('');
+    this.clearValidation();
   }
 
   private resetForm(): void {
@@ -206,15 +270,75 @@ export class IntakeDeviceForm {
     }
     this.saveBtn.textContent = 'Add Remote Device';
     this.deleteBtn.classList.add('hidden');
-    this.statusMsgEl.textContent = '';
+    this.setStatus('');
+    this.clearValidation();
+  }
+
+  private setStatus(message: string, ok = false): void {
+    this.statusMsgEl.textContent = message;
+    this.statusMsgEl.classList.toggle('intake-form-status--ok', ok && message !== '');
+  }
+
+  private clearFieldError(input: HTMLInputElement, errorEl: HTMLDivElement): void {
+    input.classList.remove('is-invalid');
+    input.removeAttribute('aria-invalid');
+    errorEl.classList.add('hidden');
+  }
+
+  private clearValidation(): void {
+    this.clearFieldError(this.hostnameInput, this.hostnameErrorEl);
+    this.clearFieldError(this.sshUserInput, this.sshUserErrorEl);
+  }
+
+  private validateForm(): boolean {
+    const invalid: HTMLInputElement[] = [];
+    const check = (input: HTMLInputElement, errorEl: HTMLDivElement, message: string): void => {
+      const bad = input.value.trim() === '';
+      input.classList.toggle('is-invalid', bad);
+      if (bad) {
+        input.setAttribute('aria-invalid', 'true');
+        errorEl.textContent = message;
+        errorEl.classList.remove('hidden');
+        invalid.push(input);
+      } else {
+        this.clearFieldError(input, errorEl);
+      }
+    };
+    check(
+      this.hostnameInput,
+      this.hostnameErrorEl,
+      'Hostname is required — use the MagicDNS name, e.g. node.tailnet.ts.net.',
+    );
+    check(this.sshUserInput, this.sshUserErrorEl, 'SSH user is required — the account to log in as on the remote node.');
+    const first = invalid[0];
+    if (first) {
+      first.focus();
+      return false;
+    }
+    return true;
   }
 
   private async scanPeers(): Promise<void> {
+    this.scanBtn.disabled = true;
+    this.scanBtn.textContent = 'Scanning…';
     try {
       this.peers = await listTailscalePeers();
       this.renderPeers();
     } catch (err) {
-      this.onError(err instanceof Error ? err.message : 'Failed to scan Tailscale peers');
+      const message = err instanceof Error ? err.message : 'Failed to scan Tailscale peers';
+      this.onError(message);
+      this.peersWrap.replaceChildren(
+        el(
+          'div',
+          { className: 'intake-empty intake-peer-error' },
+          el('span', { className: 'intake-empty-title', text: 'Peer scan failed' }),
+          el('span', { text: message }),
+          el('span', { text: 'Check that the hub can reach the Tailscale LocalAPI, then scan again.' }),
+        ),
+      );
+    } finally {
+      this.scanBtn.disabled = false;
+      this.scanBtn.textContent = 'Scan Tailscale Peers';
     }
   }
 
@@ -222,10 +346,13 @@ export class IntakeDeviceForm {
     this.peersWrap.replaceChildren();
     if (this.peers.length === 0) {
       this.peersWrap.append(
-        el('div', {
-          className: 'muted-text',
-          text: 'Click "Scan Tailscale Peers" to list tailnet machines visible to this hub.',
-        }),
+        el(
+          'div',
+          { className: 'intake-empty' },
+          svgIcon(ICONS.cpu),
+          el('span', { className: 'intake-empty-title', text: 'No peers scanned yet' }),
+          el('span', { text: 'Run "Scan Tailscale Peers" to list tailnet machines visible to this hub.' }),
+        ),
       );
       return;
     }
@@ -234,11 +361,15 @@ export class IntakeDeviceForm {
     const pendingSet = new Set(this.registrations.map((r) => r.hostname));
 
     for (const peer of this.peers) {
-      const statusLabel = configuredSet.has(peer.hostname)
-        ? 'configured'
-        : pendingSet.has(peer.hostname)
-          ? 'pending'
-          : 'click to prefill';
+      let statusLabel = 'not enrolled';
+      let statusClass = 'chip intake-peer-status';
+      if (configuredSet.has(peer.hostname)) {
+        statusLabel = 'configured';
+        statusClass += ' intake-peer-status--configured';
+      } else if (pendingSet.has(peer.hostname)) {
+        statusLabel = 'pending review';
+        statusClass += ' intake-peer-status--pending';
+      }
       const card = el(
         'button',
         {
@@ -262,16 +393,21 @@ export class IntakeDeviceForm {
             },
           },
         },
-        el('div', {
-          className: 'peer-title',
-          text: `${peer.online ? '●' : '○'} ${peer.hostNameLabel} (${peer.os})`,
-        }),
+        el(
+          'div',
+          { className: 'peer-title' },
+          el('span', {
+            className: peer.online ? 'intake-dot intake-dot--ok' : 'intake-dot',
+            title: peer.online ? 'Online' : 'Offline',
+          }),
+          el('span', { text: `${peer.hostNameLabel} (${peer.os})` }),
+        ),
         el('div', { className: 'device-host', text: peer.hostname }),
         el(
           'div',
           { className: 'chip-row' },
           peer.isSelf ? makeChip('hub') : null,
-          makeChip(statusLabel),
+          makeChip(statusLabel, statusClass),
           peer.tailscaleIps[0] ? makeChip(peer.tailscaleIps[0]) : null,
         ),
       );
@@ -280,6 +416,7 @@ export class IntakeDeviceForm {
   }
 
   private async handleSubmit(): Promise<void> {
+    if (!this.validateForm()) return;
     const allowedCommands = parseLines(this.commandsTextarea.value);
     const body = {
       displayName: this.displayNameInput.value.trim() || undefined,
@@ -298,11 +435,11 @@ export class IntakeDeviceForm {
     try {
       if (this.editingHostname) {
         const updated = await updateDevice(this.editingHostname, body);
-        this.statusMsgEl.textContent = `Updated ${updated.hostname}.`;
+        this.setStatus(`Updated ${updated.hostname}.`, true);
       } else {
         const created = await addDevice({ hostname: this.hostnameInput.value.trim(), ...body });
-        this.statusMsgEl.textContent = `Added ${created.hostname} to devices.yaml.`;
         this.resetForm();
+        this.setStatus(`Added ${created.hostname} to devices.yaml.`, true);
       }
       await this.onInventoryChanged();
     } catch (err) {
@@ -316,7 +453,7 @@ export class IntakeDeviceForm {
     try {
       await deleteDevice(target);
       this.resetForm();
-      this.statusMsgEl.textContent = `Removed ${target}.`;
+      this.setStatus(`Removed ${target}.`, true);
       await this.onInventoryChanged();
     } catch (err) {
       this.onError(err instanceof Error ? err.message : 'Failed to remove device');

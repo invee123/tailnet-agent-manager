@@ -2,6 +2,54 @@ import { ALL_DEVICE_OPS, type PendingDeviceRegistration } from '@tailnet-console
 import { approveRegistration, rejectRegistration, testPendingRegistration } from './api.js';
 import { el, makeField, makeInput, makeOpsCheckboxes, parseLines } from './dom.js';
 
+const ICONS = {
+  check: 'M20 6 9 17l-5-5',
+  x: 'M18 6 6 18|M6 6l12 12',
+  pulse: 'M22 12h-4l-3 9L9 3l-3 9H2',
+  inbox:
+    'M22 12h-6l-2 3h-4l-2-3H2|M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+} as const;
+
+function svgIcon(pathData: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of pathData.split('|')) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
+
+function makeActionBtn(
+  variantClass: string,
+  icon: string,
+  label: string,
+  onClick: () => void,
+): HTMLButtonElement {
+  const btn = el(
+    'button',
+    { type: 'button', className: `btn intake-btn ${variantClass}` },
+    svgIcon(icon),
+    el('span', { className: 'intake-btn-label', text: label }),
+  );
+  btn.addEventListener('click', onClick);
+  return btn;
+}
+
+function setBtnLabel(btn: HTMLButtonElement, label: string): void {
+  const labelEl = btn.querySelector('.intake-btn-label');
+  if (labelEl) labelEl.textContent = label;
+}
+
 function getBroadRootsWarning(roots: string[]): string | null {
   if (roots.length === 0) {
     return 'At least one Allowed Root path is required before approving.';
@@ -14,23 +62,34 @@ function getBroadRootsWarning(roots: string[]): string | null {
 export class IntakePendingList {
   readonly element: HTMLElement;
   private readonly listWrap: HTMLDivElement;
+  private readonly countEl: HTMLSpanElement;
 
   constructor(
     private readonly onError: (message: string) => void,
     private readonly onInventoryChanged: () => Promise<void>,
   ) {
-    this.listWrap = el('div', { className: 'pending-list' });
+    this.listWrap = el('div', { className: 'pending-list intake-pending-list' });
+    this.countEl = el('span', { className: 'badge intake-count hidden' });
     this.element = el(
       'section',
       { className: 'card-section' },
       el(
         'div',
         { className: 'section-header' },
-        el('h3', { text: 'Pending Remote Approvals' }),
-        el('span', {
-          className: 'muted-text',
-          text: 'Self-registered tailnet nodes await review before access is enabled.',
-        }),
+        el(
+          'div',
+          { className: 'intake-section-heading' },
+          el(
+            'div',
+            { className: 'intake-heading-row' },
+            el('h3', { text: 'Pending Remote Approvals' }),
+            this.countEl,
+          ),
+          el('p', {
+            className: 'muted-text',
+            text: 'Self-registered tailnet nodes await review before access is enabled.',
+          }),
+        ),
       ),
       this.listWrap,
     );
@@ -38,10 +97,22 @@ export class IntakePendingList {
   }
 
   render(registrations: PendingDeviceRegistration[]): void {
+    const count = registrations.length;
+    this.countEl.textContent = `${count} pending`;
+    this.countEl.classList.toggle('hidden', count === 0);
+
     this.listWrap.replaceChildren();
-    if (registrations.length === 0) {
+    if (count === 0) {
       this.listWrap.append(
-        el('div', { className: 'muted-text', text: 'No pending remote device registrations.' }),
+        el(
+          'div',
+          { className: 'intake-empty' },
+          svgIcon(ICONS.inbox),
+          el('span', { className: 'intake-empty-title', text: 'No pending registrations' }),
+          el('span', {
+            text: 'Tailnet nodes that self-register with this hub will appear here for review.',
+          }),
+        ),
       );
       return;
     }
@@ -70,113 +141,126 @@ export class IntakePendingList {
     rootsBox.addEventListener('input', syncRootsWarning);
     syncRootsWarning();
 
-    const probeStatusEl = el('div', { className: 'probe-status hidden' });
-
-    const testBtn = el('button', {
-      type: 'button',
-      className: 'btn',
-      text: 'Test SSH',
-      on: {
-        click: () => {
-          testBtn.disabled = true;
-          probeStatusEl.className = 'probe-status';
-          probeStatusEl.textContent = 'Testing SSH connection...';
-          void testPendingRegistration(reg.hostname, {
-            sshUser: userInput.value.trim(),
-            sshPort: Number(portInput.value || 22),
-            allowedRoots: parseLines(rootsBox.value),
-            checkTmux: Boolean(opMap.get('sessions')?.checked),
-          })
-            .then((res) => {
-              if (res.ok) {
-                const parts = ['SSH OK'];
-                if (res.sftpOk) {
-                  parts.push(res.resolvedRoot ? `SFTP OK (${res.resolvedRoot})` : 'SFTP OK');
-                }
-                if (res.tmuxOk !== undefined) {
-                  parts.push(res.tmuxOk ? 'tmux OK' : 'tmux missing');
-                }
-                parts.push(`${res.latencyMs}ms`);
-                probeStatusEl.className = 'probe-status probe-ok';
-                probeStatusEl.textContent = parts.join(' • ');
-              } else {
-                probeStatusEl.className = 'probe-status probe-fail';
-                probeStatusEl.textContent = `SSH probe failed: ${res.error ?? 'Unknown error'}`;
-              }
-            })
-            .catch((err) => {
-              probeStatusEl.className = 'probe-status probe-fail';
-              probeStatusEl.textContent = `SSH probe error: ${err instanceof Error ? err.message : 'Request failed'}`;
-            })
-            .finally(() => {
-              testBtn.disabled = false;
-            });
-        },
-      },
+    const probeStatusEl = el('div', {
+      className: 'probe-status hidden',
+      attrs: { role: 'status', 'aria-live': 'polite' },
     });
 
-    const approveBtn = el('button', {
-      type: 'button',
-      className: 'btn primary',
-      text: 'Approve & Add Device',
-      on: {
-        click: () => {
-          const allowedRoots = parseLines(rootsBox.value);
-          if (allowedRoots.length === 0) {
-            this.onError('At least one Allowed Root path is required before approving.');
-            return;
+    const testBtn = makeActionBtn('', ICONS.pulse, 'Test SSH', () => {
+      setActionsBusy(true);
+      setBtnLabel(testBtn, 'Testing…');
+      probeStatusEl.className = 'probe-status intake-probe-running';
+      probeStatusEl.textContent = 'Probing SSH connection…';
+      void testPendingRegistration(reg.hostname, {
+        sshUser: userInput.value.trim(),
+        sshPort: Number(portInput.value || 22),
+        allowedRoots: parseLines(rootsBox.value),
+        checkTmux: Boolean(opMap.get('sessions')?.checked),
+      })
+        .then((res) => {
+          if (res.ok) {
+            const parts = ['SSH OK'];
+            if (res.sftpOk) {
+              parts.push(res.resolvedRoot ? `SFTP OK (${res.resolvedRoot})` : 'SFTP OK');
+            }
+            if (res.tmuxOk !== undefined) {
+              parts.push(res.tmuxOk ? 'tmux OK' : 'tmux missing');
+            }
+            parts.push(`${res.latencyMs}ms`);
+            probeStatusEl.className = 'probe-status probe-ok';
+            probeStatusEl.textContent = parts.join(' • ');
+          } else {
+            probeStatusEl.className = 'probe-status probe-fail';
+            probeStatusEl.textContent = `SSH probe failed: ${res.error ?? 'Unknown error'}`;
           }
-          void approveRegistration(reg.hostname, {
-            sshUser: userInput.value.trim(),
-            sshPort: Number(portInput.value || 22),
-            allowedOps: ALL_DEVICE_OPS.filter((op) => opMap.get(op)?.checked),
-            allowedRoots,
-          })
-            .then(() => this.onInventoryChanged())
-            .catch((err) =>
-              this.onError(err instanceof Error ? err.message : 'Failed to approve registration'),
-            );
-        },
-      },
+        })
+        .catch((err) => {
+          probeStatusEl.className = 'probe-status probe-fail';
+          probeStatusEl.textContent = `SSH probe error: ${err instanceof Error ? err.message : 'Request failed'}`;
+        })
+        .finally(() => {
+          setActionsBusy(false);
+          setBtnLabel(testBtn, 'Test SSH');
+        });
     });
 
-    const rejectBtn = el('button', {
-      type: 'button',
-      className: 'btn danger',
-      text: 'Reject',
-      on: {
-        click: () => {
-          void rejectRegistration(reg.hostname)
-            .then(() => this.onInventoryChanged())
-            .catch((err) =>
-              this.onError(err instanceof Error ? err.message : 'Failed to reject registration'),
-            );
-        },
-      },
+    const approveBtn = makeActionBtn('primary', ICONS.check, 'Approve & Add Device', () => {
+      const allowedRoots = parseLines(rootsBox.value);
+      if (allowedRoots.length === 0) {
+        this.onError('At least one Allowed Root path is required before approving.');
+        rootsBox.focus();
+        return;
+      }
+      setActionsBusy(true);
+      setBtnLabel(approveBtn, 'Approving…');
+      void approveRegistration(reg.hostname, {
+        sshUser: userInput.value.trim(),
+        sshPort: Number(portInput.value || 22),
+        allowedOps: ALL_DEVICE_OPS.filter((op) => opMap.get(op)?.checked),
+        allowedRoots,
+      })
+        .then(() => this.onInventoryChanged())
+        .catch((err) =>
+          this.onError(err instanceof Error ? err.message : 'Failed to approve registration'),
+        )
+        .finally(() => {
+          setActionsBusy(false);
+          setBtnLabel(approveBtn, 'Approve & Add Device');
+        });
     });
+
+    const rejectBtn = makeActionBtn('danger intake-btn-ghost', ICONS.x, 'Reject', () => {
+      setActionsBusy(true);
+      setBtnLabel(rejectBtn, 'Rejecting…');
+      void rejectRegistration(reg.hostname)
+        .then(() => this.onInventoryChanged())
+        .catch((err) =>
+          this.onError(err instanceof Error ? err.message : 'Failed to reject registration'),
+        )
+        .finally(() => {
+          setActionsBusy(false);
+          setBtnLabel(rejectBtn, 'Reject');
+        });
+    });
+
+    const setActionsBusy = (busy: boolean): void => {
+      testBtn.disabled = busy;
+      approveBtn.disabled = busy;
+      rejectBtn.disabled = busy;
+    };
+
+    const opsField = makeField('Allowed Operations (requested by node)', opsRow);
+    opsField.classList.add('intake-field-wide');
+    const rootsField = makeField(
+      'Allowed Roots (one absolute path per line)',
+      el('div', { className: 'form-field' }, rootsBox, rootsWarnEl),
+    );
+    rootsField.classList.add('intake-field-wide');
 
     return el(
       'div',
-      { className: 'pending-card' },
+      { className: 'pending-card intake-pending-card' },
       el(
         'div',
-        { className: 'pending-head' },
-        el('strong', { text: `${reg.displayName} (${reg.hostname})` }),
-        el('span', {
-          className: 'muted-text',
-          text: `${reg.os ?? 'unknown OS'} • from ${reg.submittedBy} (${reg.submittedFromIp})`,
-        }),
+        { className: 'intake-pending-id' },
+        el('span', { className: 'intake-dot intake-dot--warn', title: 'Awaiting review' }),
+        el('strong', { text: reg.displayName }),
+        el('span', { className: 'badge', text: reg.hostname }),
       ),
+      el('div', {
+        className: 'intake-pending-meta',
+        text: `${reg.os ?? 'unknown OS'} • submitted by ${reg.submittedBy} from ${reg.submittedFromIp}`,
+      }),
       reg.notes ? el('div', { className: 'muted-text', text: `Notes: ${reg.notes}` }) : null,
       el(
         'div',
         { className: 'pending-fields' },
         makeField('SSH User', userInput),
         makeField('SSH Port', portInput),
-        makeField('Allowed Operations (requested by node)', opsRow),
-        makeField('Allowed Roots', el('div', { className: 'form-field' }, rootsBox, rootsWarnEl)),
+        opsField,
+        rootsField,
       ),
-      el('div', { className: 'toolbar' }, testBtn, approveBtn, rejectBtn),
+      el('div', { className: 'toolbar intake-card-actions' }, testBtn, rejectBtn, approveBtn),
       probeStatusEl,
     );
   }

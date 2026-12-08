@@ -1,3 +1,4 @@
+import './styles/intake.css';
 import type { DeviceSummary, PendingDeviceRegistration } from '@tailnet-console/shared';
 import { getHubSshPublicKey } from './api.js';
 import { el } from './dom.js';
@@ -22,7 +23,7 @@ export class DeviceIntakeView {
     const snippetsSection = createEnrollmentSnippetsSection(window.location.origin);
     void getHubSshPublicKey()
       .then((info) => snippetsSection.updateHubKey(info))
-      .catch(() => undefined);
+      .catch(() => snippetsSection.showHubKeyUnavailable());
 
     const scriptSection = el(
       'section',

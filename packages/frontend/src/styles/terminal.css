@@ -1,0 +1,161 @@
+/* Terminal view — scoped to #panel-terminal, .term-* classes, and
+   .terminal-host state only. Additive; base chrome lives in styles.css. */
+
+/* --- Session toolbar ----------------------------------------------------- */
+
+.term-toolbar .term-status {
+  margin-left: auto;
+}
+
+.term-toolbar-sep {
+  align-self: stretch;
+  width: 1px;
+  margin: 3px 2px;
+  background: var(--border);
+}
+
+/* --- Connection status pill ---------------------------------------------- */
+
+.term-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.term-status-dot {
+  flex-shrink: 0;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.term-status[data-state='none'],
+.term-status[data-state='idle'] {
+  color: var(--muted);
+}
+
+.term-status[data-state='none'] .term-status-dot,
+.term-status[data-state='idle'] .term-status-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--muted);
+}
+
+.term-status[data-state='checking'] .term-status-dot {
+  background: var(--accent);
+}
+
+.term-status[data-state='connecting'] .term-status-dot,
+.term-status[data-state='warn'] .term-status-dot {
+  background: var(--warn);
+}
+
+.term-status[data-state='live'] .term-status-dot {
+  background: var(--ok);
+}
+
+.term-status[data-state='error'] {
+  color: var(--danger-fg);
+  border-color: rgba(248, 81, 73, 0.5);
+}
+
+.term-status[data-state='error'] .term-status-dot {
+  background: var(--danger);
+}
+
+/* One authored motion moment: pending states breathe. */
+.term-status[data-state='checking'] .term-status-dot,
+.term-status[data-state='connecting'] .term-status-dot {
+  animation: term-status-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes term-status-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .term-status[data-state='checking'] .term-status-dot,
+  .term-status[data-state='connecting'] .term-status-dot {
+    animation: none;
+  }
+}
+
+/* --- Terminal stage & no-device empty state ------------------------------ */
+
+.term-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.term-empty {
+  position: absolute;
+  inset: 1px; /* sit inside the terminal-host border */
+  background: #000;
+  border-radius: calc(var(--radius-lg) - 1px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 24px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.term-empty svg {
+  margin-bottom: 6px;
+}
+
+.term-empty-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.term-empty-hint {
+  margin: 0;
+  max-width: 46ch;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+/* --- Terminal surface: focus acknowledgment & scrollbar ------------------- */
+
+#panel-terminal .terminal-host:focus-within {
+  border-color: var(--border-strong);
+}
+
+#panel-terminal .xterm-viewport {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border) transparent;
+}
+
+#panel-terminal .xterm-viewport::-webkit-scrollbar {
+  width: 10px;
+}
+
+#panel-terminal .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+#panel-terminal .xterm-viewport::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border: 2px solid #000;
+  border-radius: 5px;
+}
+
+#panel-terminal .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background: var(--border-strong);
+}
+

@@ -19,6 +19,9 @@ const errorBanner = byId<HTMLDivElement>('error-banner');
 const refreshDevicesBtn = byId<HTMLButtonElement>('refresh-devices-btn');
 const addDeviceBtn = byId<HTMLButtonElement>('add-device-btn');
 const deviceListEl = byId<HTMLDivElement>('device-list');
+const sidebarEl = byId<HTMLElement>('sidebar');
+const sidebarScrim = byId<HTMLDivElement>('sidebar-scrim');
+const sidebarToggleBtn = byId<HTMLButtonElement>('sidebar-toggle-btn');
 const tabTerminal = byId<HTMLButtonElement>('tab-terminal');
 const tabFiles = byId<HTMLButtonElement>('tab-files');
 const installAppBtn = byId<HTMLButtonElement>('install-app-btn');
@@ -31,6 +34,7 @@ const connectionsModalCloseBtn = byId<HTMLButtonElement>('connections-modal-clos
 const connectionsModalBody = byId<HTMLDivElement>('connections-modal-body');
 
 let errorTimer: number | null = null;
+let connectionsModalReturnFocus: HTMLElement | null = null;
 
 function clearError(): void {
   if (errorTimer !== null) {
@@ -52,6 +56,13 @@ function showError(message: string): void {
   }, 8000);
 }
 
+function setSidebarOpen(open: boolean): void {
+  sidebarEl.classList.toggle('open', open);
+  sidebarScrim.classList.toggle('hidden', !open);
+  sidebarToggleBtn.setAttribute('aria-expanded', String(open));
+  sidebarToggleBtn.setAttribute('aria-label', open ? 'Hide device list' : 'Show device list');
+}
+
 const terminalView = new TerminalView(panelTerminal, showError, undefined, clearError);
 const filesView = new FilesView(panelFiles, showError);
 
@@ -70,6 +81,7 @@ const intakeView = new DeviceIntakeView(connectionsModalBody, showError, refresh
 
 function selectDevice(device: DeviceSummary | null): void {
   clearError();
+  setSidebarOpen(false);
   if (!device) {
     activeDeviceBadge.textContent = 'No device selected';
     activeDeviceBadge.classList.add('muted');
@@ -104,6 +116,10 @@ function switchTab(tab: 'terminal' | 'files'): void {
   const isFiles = tab === 'files';
   tabTerminal.classList.toggle('active', isTerm);
   tabFiles.classList.toggle('active', isFiles);
+  tabTerminal.setAttribute('aria-selected', String(isTerm));
+  tabFiles.setAttribute('aria-selected', String(isFiles));
+  tabTerminal.tabIndex = isTerm ? 0 : -1;
+  tabFiles.tabIndex = isFiles ? 0 : -1;
   panelTerminal.classList.toggle('hidden', !isTerm);
   panelFiles.classList.toggle('hidden', !isFiles);
   filesView.setVisible(isFiles);
@@ -113,6 +129,9 @@ function switchTab(tab: 'terminal' | 'files'): void {
 }
 
 function openConnectionsModal(options?: { startNew?: boolean }): void {
+  connectionsModalReturnFocus =
+    document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  setSidebarOpen(false);
   connectionsModalBackdrop.classList.remove('hidden');
   connectionsMenuBtn.classList.add('active');
   connectionsMenuBtn.setAttribute('aria-expanded', 'true');
@@ -129,6 +148,15 @@ function closeConnectionsModal(): void {
   connectionsModalBackdrop.classList.add('hidden');
   connectionsMenuBtn.classList.remove('active');
   connectionsMenuBtn.setAttribute('aria-expanded', 'false');
+  const returnTarget = connectionsModalReturnFocus;
+  connectionsModalReturnFocus = null;
+  if (returnTarget && sidebarEl.contains(returnTarget) && window.matchMedia('(max-width: 720px)').matches) {
+    sidebarToggleBtn.focus();
+  } else if (returnTarget?.isConnected) {
+    returnTarget.focus();
+  } else {
+    connectionsMenuBtn.focus();
+  }
   if (!panelTerminal.classList.contains('hidden')) {
     terminalView.fit();
   }
@@ -136,6 +164,25 @@ function closeConnectionsModal(): void {
 
 tabTerminal.addEventListener('click', () => switchTab('terminal'));
 tabFiles.addEventListener('click', () => switchTab('files'));
+tabTerminal.parentElement?.addEventListener('keydown', (event) => {
+  const keys = ['ArrowLeft', 'ArrowRight', 'Home', 'End'];
+  if (!keys.includes(event.key)) return;
+  event.preventDefault();
+  const next =
+    event.key === 'Home'
+      ? 'terminal'
+      : event.key === 'End'
+        ? 'files'
+        : tabTerminal.getAttribute('aria-selected') === 'true'
+          ? 'files'
+          : 'terminal';
+  switchTab(next);
+  (next === 'terminal' ? tabTerminal : tabFiles).focus();
+});
+sidebarToggleBtn.addEventListener('click', () =>
+  setSidebarOpen(!sidebarEl.classList.contains('open')),
+);
+sidebarScrim.addEventListener('click', () => setSidebarOpen(false));
 connectionsMenuBtn.addEventListener('click', () => openConnectionsModal());
 addDeviceBtn.addEventListener('click', () => openConnectionsModal({ startNew: true }));
 connectionsModalCloseBtn.addEventListener('click', () => closeConnectionsModal());
@@ -145,8 +192,12 @@ connectionsModalBackdrop.addEventListener('click', (event) => {
   }
 });
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !connectionsModalBackdrop.classList.contains('hidden')) {
+  if (event.key !== 'Escape') return;
+  if (!connectionsModalBackdrop.classList.contains('hidden')) {
     closeConnectionsModal();
+  } else if (sidebarEl.classList.contains('open')) {
+    setSidebarOpen(false);
+    sidebarToggleBtn.focus();
   }
 });
 
@@ -157,6 +208,7 @@ async function loadInitialState(): Promise<void> {
     await refreshInventoryState();
   } catch (err) {
     whoamiBadge.textContent = 'Auth error';
+    picker.setDevices([]);
     showError(err instanceof Error ? err.message : 'Failed to load tailnet console state');
   }
 }

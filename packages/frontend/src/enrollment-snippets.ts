@@ -1,105 +1,164 @@
 import type { HubSshPublicKeyResponse } from '@tailnet-console/shared';
+import { el } from './dom.js';
+
+const ICONS = {
+  copy: 'M9 9h11v11H9z|M5 15H4V4h11v1',
+  check: 'M20 6 9 17l-5-5',
+} as const;
+
+function svgIcon(pathData: string): SVGSVGElement {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('width', '12');
+  svg.setAttribute('height', '12');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2.5');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const d of pathData.split('|')) {
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', d);
+    svg.appendChild(path);
+  }
+  return svg;
+}
 
 function quotePosix(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function makeCopyButton(getText: () => string): HTMLButtonElement {
-  const copyBtn = document.createElement('button');
-  copyBtn.type = 'button';
-  copyBtn.className = 'btn small';
-  copyBtn.textContent = 'Copy';
+const COPY_BTN_TITLE = 'Copy snippet to clipboard';
+
+function makeCopyButton(getText: () => string, getCode: () => HTMLPreElement): HTMLButtonElement {
+  const copyBtn = el(
+    'button',
+    { type: 'button', className: 'btn small intake-copy-btn', title: COPY_BTN_TITLE },
+    svgIcon(ICONS.copy),
+    el('span', { className: 'intake-btn-label', text: 'Copy' }),
+  );
+  let resetTimer = 0;
+
+  const setState = (icon: string, text: string, done: boolean): void => {
+    copyBtn.replaceChildren(svgIcon(icon), el('span', { className: 'intake-btn-label', text }));
+    copyBtn.classList.toggle('intake-copy-btn--done', done);
+    copyBtn.title = COPY_BTN_TITLE;
+  };
+
   copyBtn.addEventListener('click', () => {
-    void navigator.clipboard?.writeText(getText()).then(() => {
-      copyBtn.textContent = 'Copied';
-      window.setTimeout(() => {
-        copyBtn.textContent = 'Copy';
-      }, 1500);
-    });
+    window.clearTimeout(resetTimer);
+    const scheduleReset = (): void => {
+      resetTimer = window.setTimeout(() => setState(ICONS.copy, 'Copy', false), 1600);
+    };
+    const selectCode = (): void => {
+      const range = document.createRange();
+      range.selectNodeContents(getCode());
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    };
+    const write = navigator.clipboard
+      ? navigator.clipboard.writeText(getText())
+      : Promise.reject(new Error('Clipboard unavailable'));
+    write
+      .then(() => {
+        setState(ICONS.check, 'Copied', true);
+        scheduleReset();
+      })
+      .catch(() => {
+        selectCode();
+        setState(ICONS.copy, 'Selected', false);
+        copyBtn.title = 'Snippet selected — press Ctrl+C (or Cmd+C) to copy';
+        scheduleReset();
+      });
   });
+
   return copyBtn;
 }
 
-function makeSnippetRow(title: string, text: string, subtitle?: string): HTMLDivElement {
-  const row = document.createElement('div');
-  row.className = 'snippet-row';
-
-  const head = document.createElement('div');
-  head.className = 'snippet-head';
-  const label = document.createElement('strong');
-  label.textContent = title;
-  head.append(label, makeCopyButton(() => text));
-
-  row.appendChild(head);
+function makeSnippetRow(title: string, text: string, subtitle?: string, tag?: string): HTMLDivElement {
+  const code = el('pre', { className: 'snippet-code', text });
+  const row = el(
+    'div',
+    { className: 'snippet-row intake-snippet-row' },
+    el(
+      'div',
+      { className: 'snippet-head' },
+      el(
+        'div',
+        { className: 'intake-snippet-title' },
+        el('strong', { text: title }),
+        tag ? el('span', { className: 'chip intake-snippet-tag', text: tag }) : null,
+      ),
+      makeCopyButton(() => text, () => code),
+    ),
+  );
   if (subtitle) {
-    const sub = document.createElement('div');
-    sub.className = 'muted-text';
-    sub.textContent = subtitle;
-    row.appendChild(sub);
+    row.append(el('div', { className: 'muted-text', text: subtitle }));
   }
-
-  const code = document.createElement('pre');
-  code.className = 'snippet-code';
-  code.textContent = text;
-  row.appendChild(code);
+  row.append(code);
   return row;
 }
 
 export interface EnrollmentSnippetsSection {
   element: HTMLDivElement;
   updateHubKey(info: HubSshPublicKeyResponse | null): void;
+  showHubKeyUnavailable(): void;
 }
 
 export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnippetsSection {
-  const wrap = document.createElement('div');
-  wrap.className = 'snippet-list';
+  const wrap = el('div', { className: 'snippet-list' });
 
-  const hubKeyHost = document.createElement('div');
-  hubKeyHost.className = 'snippet-row';
+  const hubKeyHost = el('div', { className: 'intake-hubkey' });
+  const hubKeyTitle = (): HTMLElement =>
+    el('div', { className: 'snippet-head' }, el('strong', { text: 'Hub SSH Public Key' }));
 
-  const updateHubKey = (info: HubSshPublicKeyResponse | null) => {
-    hubKeyHost.replaceChildren();
-
-    const head = document.createElement('div');
-    head.className = 'snippet-head';
-    const label = document.createElement('strong');
-    label.textContent = 'Hub SSH Public Key';
-    head.appendChild(label);
+  const updateHubKey = (info: HubSshPublicKeyResponse | null): void => {
+    hubKeyHost.replaceChildren(hubKeyTitle());
 
     if (info?.configured && info.publicKey) {
-      const meta = document.createElement('span');
-      meta.className = 'muted-text';
-      meta.textContent = [info.keyType, info.fingerprint].filter(Boolean).join(' • ');
-      head.appendChild(meta);
-      hubKeyHost.appendChild(head);
-
       const pubKey = info.publicKey;
-      const pubRow = makeSnippetRow(
-        'Public key (~/.ssh/authorized_keys)',
-        pubKey,
+      const head = hubKeyHost.firstElementChild as HTMLDivElement;
+      head.append(
+        el('span', {
+          className: 'intake-hubkey-meta',
+          text: [info.keyType, info.fingerprint].filter(Boolean).join(' • '),
+        }),
       );
       const installOneLiner =
         `mkdir -p ~/.ssh && chmod 700 ~/.ssh && ` +
         `(grep -qxF ${quotePosix(pubKey)} ~/.ssh/authorized_keys 2>/dev/null || ` +
         `printf '%s\\n' ${quotePosix(pubKey)} >> ~/.ssh/authorized_keys) && ` +
         `chmod 600 ~/.ssh/authorized_keys`;
-      const installRow = makeSnippetRow(
-        'Authorize hub key on macOS / Linux',
-        installOneLiner,
+      hubKeyHost.append(
+        makeSnippetRow('Public key (~/.ssh/authorized_keys)', pubKey, undefined, info.keyType ?? 'key'),
+        makeSnippetRow('Authorize hub key on macOS / Linux', installOneLiner, undefined, 'sh'),
       );
-      hubKeyHost.append(pubRow, installRow);
       return;
     }
 
-    hubKeyHost.appendChild(head);
-    const note = document.createElement('p');
-    note.className = 'muted-text';
-    note.textContent =
-      'SSH_PRIVATE_KEY_PATH is not configured on the hub (using Tailscale SSH or ssh-agent).';
-    hubKeyHost.appendChild(note);
+    hubKeyHost.append(
+      el('p', {
+        className: 'muted-text',
+        text: 'SSH_PRIVATE_KEY_PATH is not configured on the hub (using Tailscale SSH or ssh-agent).',
+      }),
+    );
   };
 
-  updateHubKey(null);
+  const showHubKeyUnavailable = (): void => {
+    hubKeyHost.replaceChildren(
+      hubKeyTitle(),
+      el('p', {
+        className: 'muted-text',
+        text: 'Hub SSH key status unavailable. The hub may still be using Tailscale SSH or ssh-agent.',
+      }),
+    );
+  };
+
+  hubKeyHost.append(
+    el('p', { className: 'muted-text intake-pulse', text: 'Checking hub SSH key configuration…' }),
+  );
   wrap.appendChild(hubKeyHost);
 
   const bashCmd =
@@ -118,22 +177,27 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
       'Linux / macOS one-liner',
       bashCmd,
       'Defaults to ~/ ($HOME) and read/exec ops; add files-write or sessions if needed.',
+      'bash',
     ),
     makeSnippetRow(
       'Repo helper script (add --install-hub-key when SSH_PRIVATE_KEY_PATH is configured)',
       helperCmd,
+      undefined,
+      'sh',
     ),
-    makeSnippetRow('Windows PowerShell one-liner', psCmd),
+    makeSnippetRow('Windows PowerShell one-liner', psCmd, undefined, 'powershell'),
   );
 
-  const platformNote = document.createElement('p');
-  platformNote.className = 'muted-text';
-  platformNote.textContent =
-    'macOS targets: turn on Remote Login (SSH), enable "Allow full disk access for remote users" if exposing Documents/Desktop/Downloads, and run `brew install tmux` for sessions. Windows OpenSSH SFTP paths use `/C:/Users/...`.';
-  wrap.appendChild(platformNote);
+  wrap.appendChild(
+    el('p', {
+      className: 'muted-text',
+      text: 'macOS targets: turn on Remote Login (SSH), enable "Allow full disk access for remote users" if exposing Documents/Desktop/Downloads, and run `brew install tmux` for sessions. Windows OpenSSH SFTP paths use `/C:/Users/...`.',
+    }),
+  );
 
   return {
     element: wrap,
     updateHubKey,
+    showHubKeyUnavailable,
   };
 }

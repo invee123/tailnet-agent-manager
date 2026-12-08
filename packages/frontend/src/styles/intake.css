@@ -1,0 +1,225 @@
+/*
+ * Intake & enrollment panel styles.
+ * Scoped to .enroll-panel and new .intake-* classes only; never redefines
+ * global classes from styles.css.
+ */
+
+/* Section hierarchy */
+.enroll-panel .card-section {
+  gap: 12px;
+}
+
+.enroll-panel .card-section h3 {
+  font-size: 14px;
+}
+
+.enroll-panel .card-section h4 {
+  font-size: 13px;
+}
+
+.intake-section-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.intake-heading-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.intake-count {
+  font-size: 11px;
+  color: var(--warn);
+  border-color: rgba(210, 153, 34, 0.45);
+}
+
+/* Status dots */
+.intake-dot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.intake-dot--ok {
+  background: var(--ok);
+}
+
+.intake-dot--warn {
+  background: var(--warn);
+}
+
+/* Empty and loading states */
+.intake-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 20px 12px;
+  border: 1px dashed var(--border);
+  border-radius: 6px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.intake-empty svg {
+  opacity: 0.7;
+}
+
+.intake-empty-title {
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.intake-pulse {
+  animation: intake-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes intake-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.55;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .intake-pulse {
+    animation: none;
+  }
+}
+
+/* Pending approval cards */
+.intake-pending-id {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.intake-pending-id .badge {
+  font-size: 11px;
+  word-break: break-all;
+}
+
+.intake-pending-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.intake-card-actions {
+  justify-content: flex-end;
+}
+
+.intake-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.intake-btn-ghost {
+  background: transparent;
+}
+
+.intake-probe-running {
+  color: var(--muted);
+}
+
+/* Peer discovery grid */
+.intake-peer-grid .intake-empty {
+  grid-column: 1 / -1;
+}
+
+.intake-peer-grid .peer-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.intake-peer-error {
+  border-color: rgba(248, 81, 73, 0.5);
+}
+
+.intake-peer-status--configured {
+  color: var(--ok);
+  border-color: rgba(63, 185, 80, 0.45);
+}
+
+.intake-peer-status--pending {
+  color: var(--warn);
+  border-color: rgba(210, 153, 34, 0.45);
+}
+
+/* Device form */
+.intake-field-wide {
+  grid-column: 1 / -1;
+}
+
+.intake-req {
+  color: var(--danger);
+}
+
+.intake-field-error {
+  font-size: 11px;
+  color: var(--danger-fg);
+}
+
+.enroll-panel .input.is-invalid {
+  border-color: var(--danger);
+}
+
+.enroll-panel .intake-form-status--ok {
+  color: var(--ok);
+}
+
+/* Enrollment snippets */
+.intake-snippet-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.intake-snippet-tag {
+  font-size: 10px;
+}
+
+.intake-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.intake-copy-btn--done {
+  color: var(--ok);
+  border-color: rgba(63, 185, 80, 0.5);
+}
+
+.intake-hubkey {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.intake-hubkey-meta {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.enroll-panel .snippet-code {
+  line-height: 1.55;
+}

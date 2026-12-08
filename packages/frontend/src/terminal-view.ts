@@ -1,4 +1,5 @@
 import '@xterm/xterm/css/xterm.css';
+import './styles/terminal.css';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import {
@@ -15,6 +16,41 @@ import {
   RECONNECT_LAST_OPTION_VALUE,
   resolveAutoReconnectSession,
 } from './last-session-store.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+type TermStatusState = 'none' | 'idle' | 'checking' | 'connecting' | 'live' | 'warn' | 'error';
+
+function createTermEmptyIcon(): SVGSVGElement {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  for (const [k, v] of [
+    ['viewBox', '0 0 24 24'],
+    ['width', '26'],
+    ['height', '26'],
+    ['fill', 'none'],
+    ['stroke', 'currentColor'],
+    ['stroke-width', '1.5'],
+    ['stroke-linecap', 'round'],
+    ['stroke-linejoin', 'round'],
+    ['aria-hidden', 'true'],
+  ] as const) {
+    svg.setAttribute(k, v);
+  }
+  const frame = document.createElementNS(SVG_NS, 'rect');
+  frame.setAttribute('x', '2.75');
+  frame.setAttribute('y', '4.25');
+  frame.setAttribute('width', '18.5');
+  frame.setAttribute('height', '15.5');
+  frame.setAttribute('rx', '2.5');
+  svg.appendChild(frame);
+  const prompt = document.createElementNS(SVG_NS, 'path');
+  prompt.setAttribute('d', 'm7 9.5 3 2.5-3 2.5');
+  svg.appendChild(prompt);
+  const cursorLine = document.createElementNS(SVG_NS, 'path');
+  cursorLine.setAttribute('d', 'M13 14.5h4');
+  svg.appendChild(cursorLine);
+  return svg;
+}
 
 export class TerminalView {
   private device: DeviceSummary | null = null;
@@ -36,7 +72,9 @@ export class TerminalView {
   private readonly killBtn: HTMLButtonElement;
   private readonly refreshBtn: HTMLButtonElement;
   private readonly statusBadge: HTMLSpanElement;
+  private readonly statusText: HTMLSpanElement;
   private readonly termContainer: HTMLDivElement;
+  private readonly termEmpty: HTMLDivElement;
 
   constructor(
     container: HTMLElement,
@@ -46,6 +84,7 @@ export class TerminalView {
   ) {
     this.sessionSelect = el('select', {
       className: 'select',
+      attrs: { 'aria-label': 'tmux session' },
       on: {
         change: () => {
           if (this.sessionSelect.value === RECONNECT_LAST_OPTION_VALUE) {
@@ -59,7 +98,10 @@ export class TerminalView {
         },
       },
     });
-    this.sessionInput = makeInput('tmux session name', { value: 'main' });
+    this.sessionInput = makeInput('tmux session name', {
+      value: 'main',
+      attrs: { 'aria-label': 'tmux session name' },
+    });
     this.attachBtn = el('button', {
       type: 'button',
       className: 'btn primary',
@@ -92,29 +134,73 @@ export class TerminalView {
       text: 'Refresh Sessions',
       on: { click: () => void this.refreshSessions() },
     });
-    this.statusBadge = el('span', { className: 'badge muted', text: 'Disconnected' });
+    this.statusBadge = el('span', {
+      className: 'badge term-status',
+      attrs: { role: 'status', 'aria-live': 'polite' },
+    });
+    this.statusText = el('span', { className: 'term-status-text', text: 'No device selected' });
+    this.statusBadge.append(
+      el('span', { className: 'term-status-dot', attrs: { 'aria-hidden': 'true' } }),
+      this.statusText,
+    );
 
     const toolbar = el(
       'div',
-      { className: 'toolbar' },
+      { className: 'toolbar term-toolbar' },
       this.sessionSelect,
       this.sessionInput,
+      el('span', { className: 'term-toolbar-sep', attrs: { 'aria-hidden': 'true' } }),
       this.attachBtn,
       this.reconnectLastBtn,
       this.detachBtn,
-      this.killBtn,
       this.refreshBtn,
+      this.killBtn,
       this.statusBadge,
     );
 
     this.termContainer = el('div', { className: 'terminal-host' });
-    container.append(toolbar, this.termContainer);
+    this.termEmpty = el(
+      'div',
+      { className: 'term-empty' },
+      createTermEmptyIcon(),
+      el('p', { className: 'term-empty-title', text: 'No device selected' }),
+      el('p', {
+        className: 'term-empty-hint',
+        text: 'Choose a device in the sidebar, then attach to a tmux session.',
+      }),
+    );
+    const termStage = el('div', { className: 'term-stage' }, this.termContainer, this.termEmpty);
+    container.append(toolbar, termStage);
 
     this.terminal = new Terminal({
       cursorBlink: true,
       fontSize: 13,
       fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: { background: '#000000', foreground: '#e6edf3' },
+      lineHeight: 1.3,
+      scrollback: 5000,
+      theme: {
+        background: '#000000',
+        foreground: '#e6edf3',
+        cursor: '#58a6ff',
+        cursorAccent: '#000000',
+        selectionBackground: 'rgba(56, 139, 253, 0.32)',
+        black: '#484f58',
+        red: '#ff7b72',
+        green: '#3fb950',
+        yellow: '#d29922',
+        blue: '#58a6ff',
+        magenta: '#bc8cff',
+        cyan: '#39c5cf',
+        white: '#b1bac4',
+        brightBlack: '#6e7681',
+        brightRed: '#ffa198',
+        brightGreen: '#56d364',
+        brightYellow: '#e3b341',
+        brightBlue: '#79c0ff',
+        brightMagenta: '#d2a8ff',
+        brightCyan: '#56d4dd',
+        brightWhite: '#f0f6fc',
+      },
     });
     this.fitAddon = new FitAddon();
     this.terminal.loadAddon(this.fitAddon);
@@ -125,6 +211,12 @@ export class TerminalView {
 
     this.resizeObserver = new ResizeObserver(() => this.fit());
     this.resizeObserver.observe(this.termContainer);
+
+    this.terminal.options.disableStdin = true;
+    this.attachBtn.disabled = true;
+    this.killBtn.disabled = true;
+    this.refreshBtn.disabled = true;
+    this.setStatus('none', 'No device selected');
   }
 
   setDevice(device: DeviceSummary | null): void {
@@ -136,6 +228,11 @@ export class TerminalView {
     this.device = device;
     this.sessions = [];
     this.terminal.reset();
+    this.terminal.options.disableStdin = device === null;
+    this.termEmpty.classList.toggle('hidden', device !== null);
+    if (!device) {
+      this.terminal.blur();
+    }
     const canSessions = Boolean(device && device.allowedOps.includes('sessions'));
     this.attachBtn.disabled = !canSessions;
     this.killBtn.disabled = !canSessions;
@@ -146,17 +243,20 @@ export class TerminalView {
     this.renderSessions([]);
 
     if (!device) {
-      this.statusBadge.textContent = 'No device';
+      this.setStatus('none', 'No device selected');
       return;
     }
     if (!canSessions) {
-      this.statusBadge.textContent = 'sessions op disabled';
+      this.setStatus('warn', 'sessions op disabled');
       this.terminal.writeln(`\r\n[policy] "sessions" op is disabled on ${device.hostname}`);
       return;
     }
     const willTryAutoReconnect = lastSession !== null;
     this.autoReconnectPending = willTryAutoReconnect;
-    this.statusBadge.textContent = willTryAutoReconnect ? 'Checking sessions...' : 'Disconnected';
+    this.setStatus(
+      willTryAutoReconnect ? 'checking' : 'idle',
+      willTryAutoReconnect ? 'Checking sessions...' : 'Disconnected',
+    );
     void this.refreshSessions({ autoReconnect: willTryAutoReconnect });
   }
 
@@ -172,11 +272,11 @@ export class TerminalView {
 
     if (!canSessions) {
       this.detach();
-      this.statusBadge.textContent = 'sessions op disabled';
+      this.setStatus('warn', 'sessions op disabled');
       return;
     }
     if (!prevCanSessions && canSessions) {
-      this.statusBadge.textContent = 'Disconnected';
+      this.setStatus('idle', 'Disconnected');
       void this.refreshSessions();
     }
   }
@@ -193,6 +293,11 @@ export class TerminalView {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify(msg));
     }
+  }
+
+  private setStatus(state: TermStatusState, label: string): void {
+    this.statusBadge.dataset.state = state;
+    this.statusText.textContent = label;
   }
 
   private syncReconnectControls(): void {
@@ -246,7 +351,7 @@ export class TerminalView {
           this.attach(targetSession);
           return;
         }
-        this.statusBadge.textContent = 'Disconnected';
+        this.setStatus('idle', 'Disconnected');
       }
     } catch (err) {
       if (
@@ -261,7 +366,7 @@ export class TerminalView {
         this.autoReconnectPending = false;
       }
       if (!this.socket && !this.activeSession) {
-        this.statusBadge.textContent = 'Disconnected';
+        this.setStatus('idle', 'Disconnected');
       }
       if (!options?.silent) {
         this.onError(err instanceof Error ? err.message : 'Failed to list tmux sessions');
@@ -337,13 +442,14 @@ export class TerminalView {
     const url = sessionWsUrl(deviceHostname, session, cols, rows);
 
     this.activeSession = session;
-    this.statusBadge.textContent = `Connecting: ${session}`;
+    this.setStatus('connecting', `Connecting: ${session}`);
     this.detachBtn.disabled = false;
     this.syncReconnectControls();
 
     const ws = new WebSocket(url);
     this.socket = ws;
     let receivedServerError = false;
+    let transportErrored = false;
 
     ws.addEventListener('message', (event) => {
       if (this.socket !== ws || typeof event.data !== 'string') return;
@@ -354,7 +460,7 @@ export class TerminalView {
         this.lastSessionStore.set(deviceHostname, msg.session);
         this.activeSession = msg.session;
         this.sessionInput.value = msg.session;
-        this.statusBadge.textContent = `Attached: ${msg.session}`;
+        this.setStatus('live', `Attached: ${msg.session}`);
         this.syncReconnectControls();
         if (this.termContainer.clientWidth > 0 && this.termContainer.clientHeight > 0) {
           this.terminal.focus();
@@ -378,13 +484,17 @@ export class TerminalView {
         this.socket = null;
         this.activeSession = null;
         this.detachBtn.disabled = true;
-        this.statusBadge.textContent = 'Disconnected';
+        if (!transportErrored) {
+          this.setStatus('idle', 'Disconnected');
+        }
         this.syncReconnectControls();
       }
     });
 
     ws.addEventListener('error', () => {
       if (this.socket !== ws || receivedServerError) return;
+      transportErrored = true;
+      this.setStatus('error', 'Connection error');
       this.onError(`WebSocket error attaching to ${session}`);
     });
   }
@@ -399,7 +509,7 @@ export class TerminalView {
     this.activeSession = null;
     this.detachBtn.disabled = true;
     if (this.device) {
-      this.statusBadge.textContent = 'Disconnected';
+      this.setStatus('idle', 'Disconnected');
     }
     this.syncReconnectControls();
   }

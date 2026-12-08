@@ -4,6 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#0d1117" />
+    <meta name="color-scheme" content="dark" />
     <meta
       name="description"
       content="Tailscale-native web terminal (tmux) and SFTP file console for tailnet devices."
@@ -19,11 +20,35 @@
     <title>Tailnet Console</title>
   </head>
   <body>
+    <a class="skip-link" href="#main-panel">Skip to main content</a>
     <div id="app" class="shell">
       <header class="topbar">
         <div class="topbar-brand">
-          <span class="dot"></span>
-          <strong>Tailnet Console</strong>
+          <button
+            id="sidebar-toggle-btn"
+            class="btn small sidebar-toggle"
+            type="button"
+            aria-label="Show device list"
+            aria-expanded="false"
+            aria-controls="sidebar"
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+              <path d="M6.25 2.75v10.5" />
+            </svg>
+          </button>
+          <span class="dot" aria-hidden="true"></span>
+          <strong class="brand">Tailnet <span class="brand-alt">Console</span></strong>
           <span id="active-device-badge" class="badge muted">No device selected</span>
         </div>
         <div class="topbar-actions">
@@ -54,49 +79,133 @@
             rel="noopener noreferrer"
             title="Open Tailscale Admin Console in a new tab"
           >
-            Tailscale Console ↗
+            Tailscale Console
+            <svg
+              class="icon"
+              width="12"
+              height="12"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.5"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6.5 3.5h6v6" />
+              <path d="M12.5 3.5 4 12" />
+            </svg>
           </a>
-          <div id="whoami-badge" class="badge">Authenticating...</div>
+          <div id="whoami-badge" class="badge" role="status">Authenticating...</div>
         </div>
       </header>
 
       <div id="error-banner" class="error-banner hidden" role="alert"></div>
 
       <div class="workspace">
-        <aside class="sidebar">
+        <aside id="sidebar" class="sidebar" aria-label="Tailnet devices">
           <div class="sidebar-header">
             <span>Tailnet Devices</span>
             <div class="toolbar">
-              <button id="add-device-btn" class="btn small primary" type="button">+ Add</button>
+              <button id="add-device-btn" class="btn small primary" type="button">
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.6"
+                  stroke-linecap="round"
+                  aria-hidden="true"
+                >
+                  <path d="M8 3v10M3 8h10" />
+                </svg>
+                Add
+              </button>
               <button id="refresh-devices-btn" class="btn small" type="button">Refresh</button>
             </div>
           </div>
-          <div id="device-list" class="device-list"></div>
+          <div id="device-list" class="device-list" aria-busy="true">
+            <div class="device-skeleton" aria-hidden="true">
+              <span class="skeleton-bar" style="width: 55%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 78%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 42%"></span>
+            </div>
+            <div class="device-skeleton" aria-hidden="true">
+              <span class="skeleton-bar" style="width: 48%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 70%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 55%"></span>
+            </div>
+            <div class="device-skeleton" aria-hidden="true">
+              <span class="skeleton-bar" style="width: 60%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 64%"></span>
+              <span class="skeleton-bar skeleton-bar-thin" style="width: 38%"></span>
+            </div>
+          </div>
         </aside>
+        <div id="sidebar-scrim" class="sidebar-scrim hidden" aria-hidden="true"></div>
 
-        <main class="main-panel">
-          <nav class="tabs" aria-label="Workspace views">
-            <button id="tab-terminal" class="tab active" type="button">Terminal (tmux)</button>
-            <button id="tab-files" class="tab" type="button">Files (SFTP)</button>
+        <main id="main-panel" class="main-panel" tabindex="-1">
+          <nav class="tabs" role="tablist" aria-label="Workspace views">
+            <button
+              id="tab-terminal"
+              class="tab active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              aria-controls="panel-terminal"
+              tabindex="0"
+            >
+              Terminal (tmux)
+            </button>
+            <button
+              id="tab-files"
+              class="tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              aria-controls="panel-files"
+              tabindex="-1"
+            >
+              Files (SFTP)
+            </button>
           </nav>
 
-          <section id="panel-terminal" class="panel"></section>
-          <section id="panel-files" class="panel hidden"></section>
+          <section
+            id="panel-terminal"
+            class="panel"
+            role="tabpanel"
+            aria-labelledby="tab-terminal"
+          ></section>
+          <section
+            id="panel-files"
+            class="panel hidden"
+            role="tabpanel"
+            aria-labelledby="tab-files"
+          ></section>
         </main>
       </div>
 
-      <div id="connections-modal-backdrop" class="modal-backdrop connections-modal-backdrop hidden" role="presentation">
+      <div
+        id="connections-modal-backdrop"
+        class="modal-backdrop connections-modal-backdrop hidden"
+        role="presentation"
+      >
         <div
           id="connections-modal"
           class="modal modal-wide"
           role="dialog"
           aria-modal="true"
           aria-labelledby="connections-modal-title"
+          aria-describedby="connections-modal-desc"
         >
           <div class="modal-header">
             <div class="modal-title-group">
               <h2 id="connections-modal-title">Device Connections &amp; Enrollment</h2>
-              <span class="muted-text">Approve pending nodes, copy enrollment commands, or manage remote SSH devices.</span>
+              <span id="connections-modal-desc" class="muted-text"
+                >Approve pending nodes, copy enrollment commands, or manage remote SSH
+                devices.</span
+              >
             </div>
             <div class="toolbar">
               <a
@@ -106,7 +215,22 @@
                 rel="noopener noreferrer"
                 title="Open Tailscale Admin Console in a new tab"
               >
-                Tailscale Console ↗
+                Tailscale Console
+                <svg
+                  class="icon"
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M6.5 3.5h6v6" />
+                  <path d="M12.5 3.5 4 12" />
+                </svg>
               </a>
               <button id="connections-modal-close-btn" class="btn small" type="button">Close</button>
             </div>

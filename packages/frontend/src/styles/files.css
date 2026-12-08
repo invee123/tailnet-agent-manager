@@ -1,0 +1,321 @@
+/* Files (SFTP) view — scoped refinements, imported by files-view.ts.
+   Everything here is scoped under #panel-files or new .files-* classes. */
+
+/* ---- Toolbar rows ---- */
+
+#panel-files .files-toolbar {
+  gap: 6px;
+}
+
+#panel-files .files-toolbar .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+#panel-files .files-icon-btn {
+  padding: 5px 7px;
+}
+
+#panel-files .files-icon-btn svg {
+  display: block;
+}
+
+#panel-files .files-path-input {
+  min-width: 120px;
+}
+
+/* Breadcrumb trail */
+
+#panel-files .files-crumbs {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+  scrollbar-width: thin;
+}
+
+#panel-files .files-crumb {
+  background: none;
+  border: none;
+  border-radius: 5px;
+  padding: 3px 6px;
+  color: var(--muted);
+  font: inherit;
+}
+
+#panel-files button.files-crumb {
+  cursor: pointer;
+}
+
+#panel-files button.files-crumb:hover {
+  color: var(--text);
+  background: var(--surface-alt);
+}
+
+#panel-files .files-crumb-current {
+  color: var(--text);
+  padding: 3px 6px;
+}
+
+#panel-files .files-crumb-outside {
+  color: var(--muted);
+  opacity: 0.65;
+  cursor: default;
+  padding: 3px 4px;
+}
+
+#panel-files .files-crumb-sep {
+  color: var(--muted);
+  opacity: 0.55;
+  padding: 0 1px;
+}
+
+/* ---- Table shell: loading progress + dimming ---- */
+
+#panel-files .files-table-shell {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+#panel-files .files-progress {
+  position: absolute;
+  top: 1px;
+  left: var(--radius-lg);
+  right: var(--radius-lg);
+  height: 2px;
+  overflow: hidden;
+  z-index: 2;
+  pointer-events: none;
+}
+
+#panel-files .files-progress::after {
+  content: '';
+  display: block;
+  width: 40%;
+  height: 100%;
+  background: var(--accent);
+  transform: translateX(-110%);
+}
+
+#panel-files .files-progress.active::after {
+  animation: files-progress 1s cubic-bezier(0.4, 0.1, 0.3, 1) infinite;
+}
+
+@keyframes files-progress {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(260%);
+  }
+}
+
+#panel-files .files-loading .file-table {
+  opacity: 0.55;
+}
+
+/* ---- Table: fixed columns, aligned numerals ---- */
+
+#panel-files .file-table {
+  table-layout: fixed;
+  min-width: 680px;
+}
+
+#panel-files .file-table th {
+  z-index: 1;
+}
+
+#panel-files th.files-col-name {
+  width: auto;
+}
+
+#panel-files th.files-col-kind {
+  width: 76px;
+}
+
+#panel-files th.files-col-size {
+  width: 92px;
+}
+
+#panel-files th.files-col-modified {
+  width: 148px;
+}
+
+#panel-files th.files-num,
+#panel-files td.files-num {
+  text-align: right;
+}
+
+#panel-files td.files-num {
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#panel-files td.files-kind {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+#panel-files td.files-name-cell {
+  overflow: hidden;
+}
+
+#panel-files .files-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+#panel-files .files-icon {
+  flex: none;
+  color: var(--muted);
+}
+
+#panel-files .files-icon-dir {
+  color: var(--accent-fg);
+}
+
+#panel-files .files-entry-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Row hover / focus / selection */
+
+#panel-files .files-row {
+  transition: background-color 90ms ease-out;
+}
+
+#panel-files tr.files-row:hover {
+  background: var(--surface-hover);
+}
+
+#panel-files tr.files-row-dir,
+#panel-files tr.files-row-file {
+  cursor: pointer;
+}
+
+#panel-files tr.files-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+#panel-files tr.files-row-selected,
+#panel-files tr.files-row-selected:hover {
+  background: var(--accent-subtle);
+}
+
+/* Actions column */
+
+#panel-files th.files-actions-th {
+  width: 164px;
+  text-align: right;
+}
+
+#panel-files td.files-actions {
+  text-align: right;
+  white-space: nowrap;
+}
+
+#panel-files td.files-actions .btn {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+#panel-files td.files-actions .btn + .btn {
+  margin-left: 6px;
+}
+
+/* ---- Complete states: empty, error, locked, loading ---- */
+
+#panel-files .files-state-row td {
+  border-bottom: none;
+}
+
+#panel-files .files-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 44px 20px;
+  text-align: center;
+}
+
+#panel-files .files-state-icon {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+#panel-files .files-state-message {
+  color: var(--text);
+  font-size: 13px;
+}
+
+#panel-files .files-state-detail {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 12px;
+  max-width: 60ch;
+  overflow-wrap: anywhere;
+}
+
+#panel-files .files-spinner {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--accent);
+  animation: files-spin 0.7s linear infinite;
+}
+
+@keyframes files-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- Editor modal ---- */
+
+#panel-files .files-modal-title {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* ---- Reduced motion ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  #panel-files .files-row {
+    transition: none;
+  }
+
+  #panel-files .files-progress.active::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.6;
+    transform: none;
+  }
+
+  #panel-files .files-spinner {
+    animation: none;
+    border-top-color: var(--border);
+  }
+}
+
