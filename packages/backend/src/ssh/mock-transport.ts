@@ -181,6 +181,22 @@ export class MockSshTransport implements SshTransport {
     return { path: validated, bytesWritten: data.length };
   }
 
+  async resolveHomeDir(device: DeviceSummary): Promise<string> {
+    const firstRoot = device.allowedRoots[0];
+    if (firstRoot && firstRoot !== '/') {
+      return firstRoot;
+    }
+    const user = device.sshUser?.trim() || 'user';
+    const tags = device.tags.map((t) => t.toLowerCase());
+    if (tags.includes('windows')) {
+      return `/C:/Users/${user}`;
+    }
+    if (tags.includes('macos') || tags.includes('darwin')) {
+      return `/Users/${user}`;
+    }
+    return `/home/${user}`;
+  }
+
   async listSessions(device: DeviceSummary): Promise<TmuxSessionInfo[]> {
     const state = this.getHostState(device);
     return Array.from(state.sessions.values());

@@ -133,9 +133,34 @@ The scheduled task starts at logon for the current user and runs [deploy/windows
 - **Remote macOS (`transport: ssh`):** Remote Login or Tailscale SSH. Enable "Allow full disk access for remote users" for `Documents` / `Desktop` / `Downloads`, and `brew install tmux` for sessions.
 - **SSH auth order:** Tailscale SSH (`none`), then `SSH_AUTH_SOCK`, then `SSH_PRIVATE_KEY_PATH` if set.
 
+### Windows managed node setup
+
+Tailscale SSH does not run as an SSH server on Windows. To manage a Windows PC over SFTP (`files-read` / `files-write`), run the **Setup OpenSSH + authorize hub key on Windows** snippet shown in the hub UI (**Connections → Hub SSH Public Key**) in an **Administrator PowerShell** on the Windows machine, or run:
+
+```powershell
+Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+Set-Service -Name sshd -StartupType Automatic
+Start-Service sshd
+
+New-NetFirewallRule -Name 'Tailnet-OpenSSH-In-TCP' -DisplayName 'OpenSSH Server (Tailscale)' `
+  -Enabled True -Direction Inbound -Protocol TCP -LocalPort 22 `
+  -RemoteAddress @('100.64.0.0/10', 'fd7a:115c:a1e0::/48') -Profile Any -Action Allow
+
+# Authorize the hub public key in ASCII (no UTF-8 BOM) for both Admin and standard accounts:
+$pubKey = '<contents-of-id_ed25519.pub>'
+$adminKeys = 'C:\ProgramData\ssh\administrators_authorized_keys'
+Add-Content -Path $adminKeys -Value $pubKey -Encoding ascii
+icacls.exe "$adminKeys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F"
+Restart-Service sshd
+```
+
+- **Firewall profile (`-Profile Any`):** Windows commonly classifies the Tailscale adapter as a `Public` network, so a `Private`-only firewall rule still causes port 22 timeouts.
+- **Hub host-key checking:** Set `SSH_HOST_KEY_CHECKING=disabled-tailscale` on the hub for OpenSSH-only targets (such as Windows OpenSSH Server) that do not publish Tailscale `sshHostKeys`.
+- **`exec` and `tmux` sessions:** Native `cmd.exe` OpenSSH supports SFTP only; for `exec` and `tmux` sessions, enroll Tailscale/OpenSSH inside **WSL** as its own node.
+
 ## Adding and enrolling remote devices
 
-1. In the hub UI, scan peers (`GET /api/tailscale/peers`) and add SSH devices. `transport: local` entries stay file-managed in `devices.yaml`.
+1. In the hub UI, scan peers (`GET /api/tailscale/peers`) and click any discovered peer to auto-fill all fields and run live SSH/SFTP auto-detection (`POST /api/tailscale/peers/:hostname/discover`, also available via **Test & Auto-fill SSH**). `transport: local` entries stay file-managed in `devices.yaml`.
 2. On a remote node, run [scripts/register-device.sh](scripts/register-device.sh) or the Connections-modal one-liner:
 
    ```bash

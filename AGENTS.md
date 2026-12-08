@@ -24,7 +24,7 @@
 
 - Health/Identity: `GET /api/health`, `GET /api/whoami`
 - Inventory: `GET /api/devices`, `GET /api/devices/:device`, `POST /api/devices`, `PUT /api/devices/:device`, `DELETE /api/devices/:device`
-- Enrollment: `GET /api/enrollment/ssh-pubkey`, `GET /api/tailscale/peers`, `GET/POST /api/registrations`, `POST /api/registrations/:hostname/test`, `POST /api/registrations/:hostname/approve`, `DELETE /api/registrations/:hostname`
+- Enrollment: `GET /api/enrollment/ssh-pubkey`, `GET /api/tailscale/peers`, `POST /api/tailscale/peers/:hostname/discover`, `GET/POST /api/registrations`, `POST /api/registrations/:hostname/test`, `POST /api/registrations/:hostname/approve`, `DELETE /api/registrations/:hostname`
 - Exec/Files: `POST /api/devices/:device/exec`, `GET /api/devices/:device/files`, `GET /api/devices/:device/files/read`, `GET /api/devices/:device/files/download`, `PUT /api/devices/:device/files/write`, `POST /api/devices/:device/files/upload`
 - Sessions: `GET/POST /api/devices/:device/sessions`, `DELETE /api/devices/:device/sessions/:session`, `WS /api/devices/:device/sessions/:session/ws`
 

@@ -135,37 +135,92 @@ async function withSftp<T>(conn: Client, fn: (sftp: SFTPWrapper) => Promise<T>):
   }
 }
 
+/**
+ * Normalizes an SFTP `realpath('.')` output into a validated POSIX path (including `/C:/...` on Windows).
+ */
+export function normalizeSftpHomePath(rawPath: string): string {
+  const trimmed = rawPath.trim();
+  let candidate = trimmed;
+  if (/^[A-Za-z]:[\\/]/.test(trimmed)) {
+    candidate = `/${trimmed.replace(/\\/g, '/')}`;
+  } else if (/^[A-Za-z]:$/.test(trimmed)) {
+    candidate = `/${trimmed}`;
+  }
+  return validateRemotePath(candidate);
+}
+
+/**
+ * Resolves the remote SSH user's default SFTP home directory via `realpath('.')`.
+ */
+export async function sftpResolveHomeDir(conn: Client): Promise<string> {
+  return withSftp(conn, async (sftp) => {
+    const resolved = await sftpRealpath(sftp, '.');
+    return normalizeSftpHomePath(resolved);
+  });
+}
+
+/**
+ * Maps SFTP and filesystem errors into actionable SecurityError responses.
+ */
+export function mapSftpError(err: unknown, displayPath: string): Error {
+  if (err instanceof SecurityError) {
+    return err;
+  }
+  const e = (err && typeof err === 'object' ? err : {}) as {
+    code?: unknown;
+    errno?: unknown;
+  };
+  if (e.code === 2 || e.errno === 2 || e.code === 'ENOENT') {
+    return new SecurityError('FILE_NOT_FOUND', `Path not found: ${displayPath}`, 404);
+  }
+  if (e.code === 3 || e.errno === 3 || e.code === 'EACCES' || e.code === 'EPERM') {
+    return new SecurityError('PERMISSION_DENIED', `Permission denied: ${displayPath}`, 403);
+  }
+  if (e.code === 4 || e.errno === 4) {
+    return new SecurityError(
+      'SFTP_OPERATION_FAILED',
+      `SFTP operation failed for ${displayPath}`,
+      400,
+    );
+  }
+  return err instanceof Error ? err : new Error(String(err));
+}
+
 export async function sftpListFiles(
   conn: Client,
   device: DeviceSummary,
   remotePath: string,
 ): Promise<{ path: string; entries: FileEntry[] }> {
-  return withSftp(conn, async (sftp) => {
-    const resolvedDir = await resolveAllowedRealpath(sftp, device, remotePath);
-    const rawEntries = await new Promise<
-      Array<{ filename: string; attrs: { size: number; mtime: number; mode: number } }>
-    >((resolve, reject) => {
-      sftp.readdir(resolvedDir, (err, list) => {
-        if (err) reject(err);
-        else resolve(list);
+  try {
+    return await withSftp(conn, async (sftp) => {
+      const resolvedDir = await resolveAllowedRealpath(sftp, device, remotePath);
+      const rawEntries = await new Promise<
+        Array<{ filename: string; attrs: { size: number; mtime: number; mode: number } }>
+      >((resolve, reject) => {
+        sftp.readdir(resolvedDir, (err, list) => {
+          if (err) reject(err);
+          else resolve(list);
+        });
       });
+
+      const entries: FileEntry[] = sortFileEntries(
+        rawEntries
+          .filter((item) => item.filename !== '.' && item.filename !== '..')
+          .map((item) => ({
+            name: item.filename,
+            path: path.posix.join(resolvedDir, item.filename),
+            kind: classifyMode(item.attrs.mode),
+            size: item.attrs.size,
+            mtimeMs: item.attrs.mtime * 1000,
+            mode: formatModeOctal(item.attrs.mode),
+          })),
+      );
+
+      return { path: resolvedDir, entries };
     });
-
-    const entries: FileEntry[] = sortFileEntries(
-      rawEntries
-        .filter((item) => item.filename !== '.' && item.filename !== '..')
-        .map((item) => ({
-          name: item.filename,
-          path: path.posix.join(resolvedDir, item.filename),
-          kind: classifyMode(item.attrs.mode),
-          size: item.attrs.size,
-          mtimeMs: item.attrs.mtime * 1000,
-          mode: formatModeOctal(item.attrs.mode),
-        })),
-    );
-
-    return { path: resolvedDir, entries };
-  });
+  } catch (err) {
+    throw mapSftpError(err, remotePath);
+  }
 }
 
 export async function sftpReadFile(
@@ -173,61 +228,67 @@ export async function sftpReadFile(
   device: DeviceSummary,
   remotePath: string,
 ): Promise<ReadFileBytesResult> {
-  return withSftp(conn, async (sftp) => {
-    const resolvedFile = await resolveAllowedRealpath(sftp, device, remotePath);
-    const stats = await new Promise<SftpStatLike & { size: number; mtime: number }>(
-      (resolve, reject) => {
-        sftp.stat(resolvedFile, (err, st) => {
-          if (err) reject(err);
-          else resolve(st);
+  try {
+    return await withSftp(conn, async (sftp) => {
+      const resolvedFile = await resolveAllowedRealpath(sftp, device, remotePath);
+      const stats = await new Promise<SftpStatLike & { size: number; mtime: number }>(
+        (resolve, reject) => {
+          sftp.stat(resolvedFile, (err, st) => {
+            if (err) reject(err);
+            else resolve(st);
+          });
+        },
+      );
+
+      if (stats.isDirectory()) {
+        throw new SecurityError(
+          'PATH_IS_DIRECTORY',
+          `Cannot read directory as file: ${resolvedFile}`,
+          400,
+        );
+      }
+      if (stats.isFile && !stats.isFile()) {
+        throw new SecurityError(
+          'PATH_NOT_REGULAR_FILE',
+          `Cannot read non-regular file: ${resolvedFile}`,
+          400,
+        );
+      }
+      if (stats.size > MAX_READ_FILE_BYTES) {
+        throw new SecurityError(
+          'FILE_TOO_LARGE',
+          `File "${resolvedFile}" exceeds ${MAX_READ_FILE_BYTES} bytes limit`,
+          413,
+        );
+      }
+
+      const bytes = await new Promise<Buffer>((resolve, reject) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        const stream = sftp.createReadStream(resolvedFile);
+        stream.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > MAX_READ_FILE_BYTES) {
+            stream.destroy(
+              new SecurityError('FILE_TOO_LARGE', 'File read exceeded size limit', 413),
+            );
+            return;
+          }
+          chunks.push(chunk);
         });
-      },
-    );
-
-    if (stats.isDirectory()) {
-      throw new SecurityError(
-        'PATH_IS_DIRECTORY',
-        `Cannot read directory as file: ${resolvedFile}`,
-        400,
-      );
-    }
-    if (stats.isFile && !stats.isFile()) {
-      throw new SecurityError(
-        'PATH_NOT_REGULAR_FILE',
-        `Cannot read non-regular file: ${resolvedFile}`,
-        400,
-      );
-    }
-    if (stats.size > MAX_READ_FILE_BYTES) {
-      throw new SecurityError(
-        'FILE_TOO_LARGE',
-        `File "${resolvedFile}" exceeds ${MAX_READ_FILE_BYTES} bytes limit`,
-        413,
-      );
-    }
-
-    const bytes = await new Promise<Buffer>((resolve, reject) => {
-      const chunks: Buffer[] = [];
-      let total = 0;
-      const stream = sftp.createReadStream(resolvedFile);
-      stream.on('data', (chunk: Buffer) => {
-        total += chunk.length;
-        if (total > MAX_READ_FILE_BYTES) {
-          stream.destroy(new SecurityError('FILE_TOO_LARGE', 'File read exceeded size limit', 413));
-          return;
-        }
-        chunks.push(chunk);
+        stream.once('error', reject);
+        stream.once('end', () => resolve(Buffer.concat(chunks)));
       });
-      stream.once('error', reject);
-      stream.once('end', () => resolve(Buffer.concat(chunks)));
-    });
 
-    return {
-      path: resolvedFile,
-      bytes,
-      mtimeMs: stats.mtime * 1000,
-    };
-  });
+      return {
+        path: resolvedFile,
+        bytes,
+        mtimeMs: stats.mtime * 1000,
+      };
+    });
+  } catch (err) {
+    throw mapSftpError(err, remotePath);
+  }
 }
 
 export async function sftpWriteFile(
@@ -236,29 +297,33 @@ export async function sftpWriteFile(
   remotePath: string,
   data: Buffer,
 ): Promise<WriteFileBytesResult> {
-  assertWriteSizeLimit(data.length);
-  const { parentDir, baseName } = parseValidatedWriteTarget(remotePath, device.allowedRoots);
+  try {
+    assertWriteSizeLimit(data.length);
+    const { parentDir, baseName } = parseValidatedWriteTarget(remotePath, device.allowedRoots);
 
-  return withSftp(conn, async (sftp) => {
-    const resolvedParent = await resolveAllowedRealpath(sftp, device, parentDir);
-    const targetPath = path.posix.join(resolvedParent, baseName);
+    return await withSftp(conn, async (sftp) => {
+      const resolvedParent = await resolveAllowedRealpath(sftp, device, parentDir);
+      const targetPath = path.posix.join(resolvedParent, baseName);
 
-    const finalTargetPath = await resolveSafeSftpWritePath(
-      {
-        lstat: (p) => sftpLstat(sftp, p),
-        realpath: (p) => sftpRealpath(sftp, p),
-      },
-      targetPath,
-      device.allowedRoots,
-    );
+      const finalTargetPath = await resolveSafeSftpWritePath(
+        {
+          lstat: (p) => sftpLstat(sftp, p),
+          realpath: (p) => sftpRealpath(sftp, p),
+        },
+        targetPath,
+        device.allowedRoots,
+      );
 
-    await new Promise<void>((resolve, reject) => {
-      const stream = sftp.createWriteStream(finalTargetPath, { flags: 'w', mode: 0o644 });
-      stream.once('error', reject);
-      stream.once('finish', () => resolve());
-      stream.end(data);
+      await new Promise<void>((resolve, reject) => {
+        const stream = sftp.createWriteStream(finalTargetPath, { flags: 'w', mode: 0o644 });
+        stream.once('error', reject);
+        stream.once('finish', () => resolve());
+        stream.end(data);
+      });
+
+      return { path: finalTargetPath, bytesWritten: data.length };
     });
-
-    return { path: finalTargetPath, bytesWritten: data.length };
-  });
+  } catch (err) {
+    throw mapSftpError(err, remotePath);
+  }
 }

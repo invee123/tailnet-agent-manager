@@ -6,6 +6,8 @@ import type {
   FileReadResponse,
   FileWriteResponse,
   HubSshPublicKeyResponse,
+  PeerDiscoverRequest,
+  PeerDiscoverResult,
   PendingDeviceRegistration,
   SessionStartResponse,
   SshProbeRequest,
@@ -78,6 +80,19 @@ export async function deleteDevice(hostname: string): Promise<void> {
 
 export async function listTailscalePeers(): Promise<TailscalePeerInfo[]> {
   return (await fetchJson<{ peers: TailscalePeerInfo[] }>('/api/tailscale/peers')).peers;
+}
+
+export async function discoverTailscalePeer(
+  hostname: string,
+  body: PeerDiscoverRequest,
+  signal?: AbortSignal,
+): Promise<PeerDiscoverResult> {
+  return (
+    await fetchJson<{ result: PeerDiscoverResult }>(
+      `/api/tailscale/peers/${encodeURIComponent(hostname)}/discover`,
+      { ...jsonRequestInit('POST', body), ...(signal ? { signal } : {}) },
+    )
+  ).result;
 }
 
 export async function listPendingRegistrations(): Promise<PendingDeviceRegistration[]> {

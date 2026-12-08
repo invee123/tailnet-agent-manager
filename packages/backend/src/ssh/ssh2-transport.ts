@@ -17,7 +17,7 @@ import {
 } from '@tailnet-console/shared';
 import type { TailscaleLocalApiClient } from '../auth/localapi-client.js';
 import type { HostKeyCheckingMode } from '../config/env.js';
-import { sftpListFiles, sftpReadFile, sftpWriteFile } from './sftp-ops.js';
+import { sftpListFiles, sftpReadFile, sftpResolveHomeDir, sftpWriteFile } from './sftp-ops.js';
 import {
   defaultResolveTailscaleHostIp,
   extractPeerSshHostKeys,
@@ -42,7 +42,7 @@ export { resolveSafeSftpWritePath, type SftpPathOps } from './sftp-ops.js';
 
 const DEFAULT_POOL_IDLE_TTL_MS = 45_000;
 const HOST_KEY_CACHE_TTL_MS = 15_000;
-const REMOTE_TMUX_PATH_PREFIX = 'PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"; export PATH; ';
+const REMOTE_TMUX_PATH_PREFIX = 'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" && ';
 
 export interface Ssh2TransportOptions {
   connectTimeoutMs: number;
@@ -158,7 +158,7 @@ export class Ssh2Transport implements SshTransport {
     return keys;
   }
 
-  private async connect(device: DeviceSummary): Promise<Client> {
+  private async connect(device: DeviceSummary, connectTimeoutMs?: number): Promise<Client> {
     const hostname = validateMagicDnsHostname(device.hostname);
 
     const sshUser = device.sshUser?.trim();
@@ -191,11 +191,12 @@ export class Ssh2Transport implements SshTransport {
     if (agent) methodsOrder.push('agent');
     if (privateKey) methodsOrder.push('publickey');
 
+    const timeoutMs = connectTimeoutMs ?? this.options.connectTimeoutMs;
     const config: ConnectConfig = {
       host: resolvedIp,
       port: device.sshPort ?? 22,
       username: sshUser,
-      readyTimeout: this.options.connectTimeoutMs,
+      readyTimeout: timeoutMs,
       agent,
       privateKey,
       ...(this.options.hostKeyChecking === 'strict' && peerHostKeys
@@ -227,7 +228,7 @@ export class Ssh2Transport implements SshTransport {
         if (!settled) {
           settled = true;
           conn.end();
-          reject(classifySshConnectError(err, hostname, this.options.connectTimeoutMs));
+          reject(classifySshConnectError(err, hostname, timeoutMs));
         }
       });
 
@@ -250,10 +251,11 @@ export class Ssh2Transport implements SshTransport {
   private async withPooledConnection<T>(
     device: DeviceSummary,
     fn: (conn: Client) => Promise<T>,
+    connectTimeoutMs?: number,
   ): Promise<T> {
     const idleTtlMs = this.options.idleTtlMs ?? DEFAULT_POOL_IDLE_TTL_MS;
     if (this.closed || idleTtlMs <= 0) {
-      const conn = await this.connect(device);
+      const conn = await this.connect(device, connectTimeoutMs);
       try {
         return await fn(conn);
       } finally {
@@ -270,7 +272,7 @@ export class Ssh2Transport implements SshTransport {
     if (!entry || entry.closed) {
       const created: PooledConnection = { key, activeCount: 0, closed: false };
       this.pool.set(key, created);
-      created.connecting = this.connect(device)
+      created.connecting = this.connect(device, connectTimeoutMs)
         .then((conn) => {
           if (created.closed || this.closed) {
             conn.end();
@@ -430,6 +432,17 @@ export class Ssh2Transport implements SshTransport {
   ): Promise<WriteFileBytesResult> {
     return this.withPooledConnection(device, (conn) =>
       sftpWriteFile(conn, device, remotePath, data),
+    );
+  }
+
+  resolveHomeDir(
+    device: DeviceSummary,
+    options?: { connectTimeoutMs?: number },
+  ): Promise<string> {
+    return this.withPooledConnection(
+      device,
+      (conn) => sftpResolveHomeDir(conn),
+      options?.connectTimeoutMs,
     );
   }
 

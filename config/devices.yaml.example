@@ -74,7 +74,9 @@ devices:
   # Managed Windows desktop over OpenSSH Server (or WSL SSH).
   # Note: Ssh2Transport.exec uses POSIX single-quote escaping; only enable `exec` and `sessions`
   # if the target SSH user's default shell is a POSIX shell (such as WSL or bash).
-  # Omit `exec` and `sessions` for native Windows cmd.exe OpenSSH targets.
+  # Omit `exec` and `sessions` for native Windows cmd.exe OpenSSH targets, set
+  # SSH_HOST_KEY_CHECKING=disabled-tailscale on the hub, and authorize the hub key in
+  # C:\ProgramData\ssh\administrators_authorized_keys (ASCII) for Administrator accounts.
   windows-desktop.tailnet-name.ts.net:
     displayName: "Windows Desktop"
     transport: ssh
@@ -85,8 +87,9 @@ devices:
       - desktop
     allowedOps:
       - files-read
+      - files-write
     allowedRoots:
-      - /Users/youruser/Projects
+      - /C:/Users/youruser
 
   # Optional additional tailnet nodes (examples, commented out):
   # secondary-mac.tailnet-name.ts.net:

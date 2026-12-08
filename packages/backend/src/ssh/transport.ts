@@ -1,8 +1,9 @@
-import type {
-  DeviceSummary,
-  ExecResult,
-  FileEntry,
-  TmuxSessionInfo,
+import {
+  type DeviceSummary,
+  type ExecResult,
+  type FileEntry,
+  SecurityError,
+  type TmuxSessionInfo,
 } from '@tailnet-console/shared';
 
 export interface PtyChannel {
@@ -50,6 +51,8 @@ export interface SshTransport {
     cols: number,
     rows: number,
   ): Promise<PtyChannel>;
+
+  resolveHomeDir?(device: DeviceSummary, options?: { connectTimeoutMs?: number }): Promise<string>;
 
   close?(): Promise<void> | void;
 }
@@ -105,6 +108,19 @@ export class RoutingTransport implements SshTransport {
     rows: number,
   ): Promise<PtyChannel> {
     return this.pick(device).openSessionPty(device, sessionName, cols, rows);
+  }
+
+  resolveHomeDir(
+    device: DeviceSummary,
+    options?: { connectTimeoutMs?: number },
+  ): Promise<string> {
+    const target = this.pick(device);
+    if (!target.resolveHomeDir) {
+      return Promise.reject(
+        new SecurityError('RESOLVE_HOME_UNSUPPORTED', 'Transport does not support resolveHomeDir', 501),
+      );
+    }
+    return target.resolveHomeDir(device, options);
   }
 
   async close(): Promise<void> {

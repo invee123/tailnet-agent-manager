@@ -5,8 +5,20 @@ import {
   type PendingDeviceRegistration,
   type TailscalePeerInfo,
 } from '@tailnet-console/shared';
-import { addDevice, deleteDevice, listTailscalePeers, updateDevice } from './api.js';
+import {
+  addDevice,
+  deleteDevice,
+  discoverTailscalePeer,
+  listTailscalePeers,
+  updateDevice,
+} from './api.js';
 import { el, makeChip, makeField, makeInput, makeOpsCheckboxes, parseLines } from './dom.js';
+import {
+  buildPeerFormDefaults,
+  defaultRootsForOs,
+  type FormStatusTone,
+  formatPeerDiscoverStatus,
+} from './intake-peer-defaults.js';
 
 const ICONS = {
   cpu: 'M9 2v2|M15 2v2|M9 20v2|M15 20v2|M2 9h2|M2 15h2|M20 9h2|M20 15h2|M6 6h12v12H6z|M10 10h4v4h-4z',
@@ -37,20 +49,17 @@ function markRequired(field: HTMLLabelElement): void {
     ?.append(el('span', { className: 'intake-req', text: ' *', title: 'Required' }));
 }
 
-function defaultRootsForOs(osName: string, sshUser: string): string[] {
-  const lower = osName.toLowerCase();
-  const user = sshUser || 'user';
-  if (lower.includes('win')) return [`/C:/Users/${user}/Projects`];
-  if (lower.includes('mac') || lower.includes('darwin')) return [`/Users/${user}`];
-  return [`/home/${user}`];
-}
-
 export class IntakeDeviceForm {
   readonly element: HTMLElement;
   private devices: DeviceSummary[] = [];
   private registrations: PendingDeviceRegistration[] = [];
   private peers: TailscalePeerInfo[] = [];
   private editingHostname: string | null = null;
+  private selectedPeerOs: string | null = null;
+  private rootsAutoSynced = false;
+  private discoverSeq = 0;
+  private discoverAbort: AbortController | null = null;
+  private dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
 
   private readonly peersWrap: HTMLDivElement;
   private readonly scanBtn: HTMLButtonElement;
@@ -64,6 +73,7 @@ export class IntakeDeviceForm {
   private readonly rootsTextarea: HTMLTextAreaElement;
   private readonly commandsTextarea: HTMLTextAreaElement;
   private readonly opCheckboxes: Map<DeviceOp, HTMLInputElement>;
+  private readonly probeBtn: HTMLButtonElement;
   private readonly saveBtn: HTMLButtonElement;
   private readonly deleteBtn: HTMLButtonElement;
   private readonly statusMsgEl: HTMLDivElement;
@@ -99,7 +109,7 @@ export class IntakeDeviceForm {
     this.rootsTextarea = el('textarea', {
       className: 'input textarea',
       rows: 3,
-      placeholder: '/home/youruser\n/Users/youruser',
+      placeholder: '/home/youruser\n/Users/youruser\n/C:/Users/youruser',
     });
     this.commandsTextarea = el('textarea', {
       className: 'input textarea',
@@ -110,7 +120,18 @@ export class IntakeDeviceForm {
 
     const ops = makeOpsCheckboxes(() => true);
     this.opCheckboxes = ops.map;
+    for (const cb of this.opCheckboxes.values()) {
+      cb.addEventListener('change', () => {
+        this.dirtyDuringProbe.ops = true;
+      });
+    }
 
+    this.probeBtn = el('button', {
+      type: 'button',
+      className: 'btn',
+      text: 'Test & Auto-fill SSH',
+      on: { click: () => void this.handleProbeClick() },
+    });
     this.saveBtn = el('button', { type: 'submit', className: 'btn primary', text: 'Add Remote Device' });
     const resetBtn = el('button', {
       type: 'button',
@@ -134,7 +155,18 @@ export class IntakeDeviceForm {
       text: 'SSH user is required — the account to log in as on the remote node.',
     });
     this.hostnameInput.addEventListener('input', () => this.clearFieldError(this.hostnameInput, this.hostnameErrorEl));
-    this.sshUserInput.addEventListener('input', () => this.clearFieldError(this.sshUserInput, this.sshUserErrorEl));
+    this.sshUserInput.addEventListener('input', () => {
+      this.clearFieldError(this.sshUserInput, this.sshUserErrorEl);
+      this.dirtyDuringProbe.sshUser = true;
+      const typedUser = this.sshUserInput.value.trim();
+      if (this.rootsAutoSynced && this.selectedPeerOs && typedUser) {
+        this.rootsTextarea.value = defaultRootsForOs(this.selectedPeerOs, typedUser).join('\n');
+      }
+    });
+    this.rootsTextarea.addEventListener('input', () => {
+      this.rootsAutoSynced = false;
+      this.dirtyDuringProbe.roots = true;
+    });
 
     const hostnameField = makeField('MagicDNS Hostname', this.hostnameInput);
     markRequired(hostnameField);
@@ -168,7 +200,7 @@ export class IntakeDeviceForm {
       opsField,
       rootsField,
       commandsField,
-      el('div', { className: 'toolbar' }, this.saveBtn, resetBtn, this.deleteBtn),
+      el('div', { className: 'toolbar' }, this.saveBtn, this.probeBtn, resetBtn, this.deleteBtn),
       this.statusMsgEl,
     );
 
@@ -234,6 +266,10 @@ export class IntakeDeviceForm {
   }
 
   private loadDeviceIntoForm(device: DeviceSummary): void {
+    this.cancelActiveDiscovery();
+    this.selectedPeerOs = null;
+    this.rootsAutoSynced = false;
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
     this.editingHostname = device.hostname;
     this.formTitleEl.textContent = `Edit Remote Device: ${device.hostname}`;
     this.hostnameInput.value = device.hostname;
@@ -254,6 +290,10 @@ export class IntakeDeviceForm {
   }
 
   private resetForm(): void {
+    this.cancelActiveDiscovery();
+    this.selectedPeerOs = null;
+    this.rootsAutoSynced = false;
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
     this.editingHostname = null;
     this.editSelectEl.value = '';
     this.formTitleEl.textContent = 'Add Remote SSH Device';
@@ -274,9 +314,113 @@ export class IntakeDeviceForm {
     this.clearValidation();
   }
 
-  private setStatus(message: string, ok = false): void {
+  private setStatus(message: string, tone: FormStatusTone = 'muted'): void {
     this.statusMsgEl.textContent = message;
-    this.statusMsgEl.classList.toggle('intake-form-status--ok', ok && message !== '');
+    this.statusMsgEl.classList.toggle('intake-form-status--ok', tone === 'ok' && message !== '');
+    this.statusMsgEl.classList.toggle('intake-form-status--warn', tone === 'warn' && message !== '');
+    this.statusMsgEl.classList.toggle('intake-form-status--error', tone === 'error' && message !== '');
+    this.statusMsgEl.classList.toggle('intake-pulse', tone === 'busy' && message !== '');
+  }
+
+  private cancelActiveDiscovery(): void {
+    this.discoverSeq += 1;
+    if (this.discoverAbort) {
+      this.discoverAbort.abort();
+      this.discoverAbort = null;
+    }
+    this.probeBtn.disabled = false;
+    this.probeBtn.textContent = 'Test & Auto-fill SSH';
+  }
+
+  private async handleProbeClick(): Promise<void> {
+    const hostname = this.hostnameInput.value.trim();
+    if (!hostname) {
+      this.hostnameInput.classList.add('is-invalid');
+      this.hostnameInput.setAttribute('aria-invalid', 'true');
+      this.hostnameErrorEl.textContent =
+        'Hostname is required — use the MagicDNS name, e.g. node.tailnet.ts.net.';
+      this.hostnameErrorEl.classList.remove('hidden');
+      this.hostnameInput.focus();
+      return;
+    }
+    this.clearFieldError(this.hostnameInput, this.hostnameErrorEl);
+    await this.runPeerDiscovery({
+      hostname,
+      sshUser: this.sshUserInput.value.trim() || undefined,
+      sshPort: Number(this.sshPortInput.value || 22),
+      os: this.selectedPeerOs ?? undefined,
+      overwriteEdited: true,
+    });
+  }
+
+  private async runPeerDiscovery(opts: {
+    hostname: string;
+    sshUser?: string;
+    sshPort?: number;
+    os?: string;
+    overwriteEdited: boolean;
+  }): Promise<void> {
+    this.cancelActiveDiscovery();
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
+
+    const seq = ++this.discoverSeq;
+    const controller = new AbortController();
+    this.discoverAbort = controller;
+    this.probeBtn.disabled = true;
+    this.probeBtn.textContent = 'Probing…';
+    this.setStatus(
+      `Auto-detecting SSH user, home directory, and capabilities on ${opts.hostname}…`,
+      'busy',
+    );
+
+    try {
+      const result = await discoverTailscalePeer(
+        opts.hostname,
+        {
+          ...(opts.sshUser ? { sshUser: opts.sshUser } : {}),
+          ...(opts.sshPort ? { sshPort: opts.sshPort } : {}),
+          ...(opts.os ? { os: opts.os } : {}),
+        },
+        controller.signal,
+      );
+      if (seq !== this.discoverSeq || controller.signal.aborted) return;
+
+      if (result.ok) {
+        if (result.sshUser && (opts.overwriteEdited || !this.dirtyDuringProbe.sshUser)) {
+          this.sshUserInput.value = result.sshUser;
+          this.clearFieldError(this.sshUserInput, this.sshUserErrorEl);
+        }
+        this.sshPortInput.value = String(result.sshPort);
+        if (
+          result.recommendedRoots.length > 0 &&
+          (opts.overwriteEdited || !this.dirtyDuringProbe.roots)
+        ) {
+          this.rootsTextarea.value = result.recommendedRoots.join('\n');
+          this.rootsAutoSynced = false;
+        }
+        if (
+          result.recommendedOps.length > 0 &&
+          (opts.overwriteEdited || !this.dirtyDuringProbe.ops)
+        ) {
+          for (const [op, cb] of this.opCheckboxes.entries()) {
+            cb.checked = result.recommendedOps.includes(op);
+          }
+        }
+      }
+
+      const status = formatPeerDiscoverStatus(result);
+      this.setStatus(status.text, status.tone);
+    } catch (err) {
+      if (controller.signal.aborted || seq !== this.discoverSeq) return;
+      const message = err instanceof Error ? err.message : 'Request failed';
+      this.setStatus(`SSH auto-detection failed: ${message}`, 'error');
+    } finally {
+      if (seq === this.discoverSeq) {
+        this.discoverAbort = null;
+        this.probeBtn.disabled = false;
+        this.probeBtn.textContent = 'Test & Auto-fill SSH';
+      }
+    }
   }
 
   private clearFieldError(input: HTMLInputElement, errorEl: HTMLDivElement): void {
@@ -384,12 +528,35 @@ export class IntakeDeviceForm {
                 return;
               }
               this.resetForm();
-              this.hostnameInput.value = peer.hostname;
-              this.displayNameInput.value = peer.hostNameLabel;
-              const guessUser = this.sshUserInput.value.trim();
-              this.sshUserInput.value = guessUser;
-              this.tagsInput.value = [peer.os.toLowerCase(), ...peer.tags].filter(Boolean).join(', ');
-              this.rootsTextarea.value = defaultRootsForOs(peer.os, guessUser || 'youruser').join('\n');
+              const pending = this.registrations.find((r) => r.hostname === peer.hostname);
+              const defaults = buildPeerFormDefaults(peer, pending, this.devices);
+              this.hostnameInput.value = defaults.hostname;
+              this.displayNameInput.value = defaults.displayName;
+              this.sshUserInput.value = defaults.sshUser;
+              this.sshPortInput.value = String(defaults.sshPort);
+              this.tagsInput.value = defaults.tags.join(', ');
+              this.rootsTextarea.value = defaults.allowedRoots.join('\n');
+              for (const [op, cb] of this.opCheckboxes.entries()) {
+                cb.checked = defaults.allowedOps.includes(op);
+              }
+              this.selectedPeerOs = peer.os;
+              this.rootsAutoSynced = defaults.rootsAutoSynced;
+              this.clearValidation();
+
+              if (peer.online) {
+                void this.runPeerDiscovery({
+                  hostname: peer.hostname,
+                  sshUser: pending?.sshUser,
+                  sshPort: defaults.sshPort,
+                  os: peer.os,
+                  overwriteEdited: false,
+                });
+              } else {
+                this.setStatus(
+                  'Peer appears offline — pre-filled defaults from Tailscale metadata. Click Test & Auto-fill SSH once it is online.',
+                  'warn',
+                );
+              }
             },
           },
         },
@@ -416,6 +583,7 @@ export class IntakeDeviceForm {
   }
 
   private async handleSubmit(): Promise<void> {
+    this.cancelActiveDiscovery();
     if (!this.validateForm()) return;
     const allowedCommands = parseLines(this.commandsTextarea.value);
     const body = {
@@ -435,11 +603,11 @@ export class IntakeDeviceForm {
     try {
       if (this.editingHostname) {
         const updated = await updateDevice(this.editingHostname, body);
-        this.setStatus(`Updated ${updated.hostname}.`, true);
+        this.setStatus(`Updated ${updated.hostname}.`, 'ok');
       } else {
         const created = await addDevice({ hostname: this.hostnameInput.value.trim(), ...body });
         this.resetForm();
-        this.setStatus(`Added ${created.hostname} to devices.yaml.`, true);
+        this.setStatus(`Added ${created.hostname} to devices.yaml.`, 'ok');
       }
       await this.onInventoryChanged();
     } catch (err) {
@@ -453,7 +621,7 @@ export class IntakeDeviceForm {
     try {
       await deleteDevice(target);
       this.resetForm();
-      this.setStatus(`Removed ${target}.`, true);
+      this.setStatus(`Removed ${target}.`, 'ok');
       await this.onInventoryChanged();
     } catch (err) {
       this.onError(err instanceof Error ? err.message : 'Failed to remove device');

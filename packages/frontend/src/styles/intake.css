@@ -183,6 +183,14 @@
   color: var(--ok);
 }
 
+.enroll-panel .intake-form-status--warn {
+  color: var(--warn);
+}
+
+.enroll-panel .intake-form-status--error {
+  color: var(--danger-fg);
+}
+
 /* Enrollment snippets */
 .intake-snippet-title {
   display: flex;

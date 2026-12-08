@@ -5,7 +5,7 @@ import {
   validateMagicDnsHostname,
   validateSshUsername,
 } from '@tailnet-console/shared';
-import { discoverTailscalePeers } from '../auth/tailscale-peers.js';
+import { discoverTailscalePeers, safeHubOsUsername } from '../auth/tailscale-peers.js';
 import {
   parseOptionalBoundedString,
   parseValidatedOps,
@@ -21,6 +21,7 @@ import {
   normalizeIdentityNode,
   runAuditedControlOp,
 } from './helpers.js';
+import { handlePeerDiscover } from './peer-discover.js';
 import { handleRegistrationProbe } from './registration-probe.js';
 
 export function registerRegistrationRoutes(router: HttpRouter): void {
@@ -55,11 +56,19 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
         }
         const configured = new Set(ctx.inventory.devices.keys());
         const pending = new Set(ctx.registrationStore.list().map((r) => r.hostname));
-        return discoverTailscalePeers(ctx.localApiClient, configured, pending);
+        return discoverTailscalePeers(ctx.localApiClient, configured, pending, {
+          devices: ctx.inventory.devices.values(),
+          registrations: ctx.registrationStore.list(),
+          defaultSshPort: ctx.inventory.defaults.sshPort,
+          hubOsUser: safeHubOsUsername(),
+          callerLogin: reqCtx.identity.loginName,
+        });
       },
     );
     sendJson(reqCtx.res, 200, { peers });
   });
+
+  router.add('POST', '/api/tailscale/peers/:hostname/discover', handlePeerDiscover);
 
   router.add('GET', '/api/registrations', async (ctx, reqCtx) => {
     const registrations = await runAuditedControlOp(

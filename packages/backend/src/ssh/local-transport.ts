@@ -509,6 +509,10 @@ export class LocalTransport implements SshTransport {
     return { path: finalPath, bytesWritten: data.length };
   }
 
+  async resolveHomeDir(): Promise<string> {
+    return fromFs(os.homedir());
+  }
+
   async listSessions(_device: DeviceSummary): Promise<TmuxSessionInfo[]> {
     const res = await this.runTmux(['list-sessions', '-F', TMUX_LIST_FORMAT]);
     if (res.exitCode !== 0) {

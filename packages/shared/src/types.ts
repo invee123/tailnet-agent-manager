@@ -140,6 +140,11 @@ export interface TailscalePeerInfo {
   isSelf: boolean;
   configured: boolean;
   pending: boolean;
+  tailscaleSsh?: boolean;
+  suggestedSshUser?: string;
+  suggestedSshPort?: number;
+  suggestedRoots?: string[];
+  suggestedOps?: DeviceOp[];
 }
 
 export interface DeviceRegistrationRequest {
@@ -208,4 +213,31 @@ export interface SshProbeResult {
   checkedRoot?: string;
   resolvedRoot?: string;
   error?: string;
+}
+
+export interface PeerDiscoverRequest {
+  sshUser?: string;
+  sshPort?: number;
+  os?: string;
+}
+
+export interface PeerDiscoverResult {
+  ok: boolean;
+  hostname: string;
+  os?: string;
+  reachable: boolean;
+  sshOk: boolean;
+  sftpOk: boolean;
+  execOk: boolean;
+  tmuxOk: boolean;
+  sshUser?: string;
+  sshPort: number;
+  resolvedRoot?: string;
+  recommendedRoots: string[];
+  recommendedOps: DeviceOp[];
+  triedUsers: string[];
+  latencyMs: number;
+  errorCode?: string;
+  error?: string;
+  hint?: string;
 }
