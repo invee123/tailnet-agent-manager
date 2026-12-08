@@ -1,0 +1,40 @@
+# Git metadata and local tooling
+.git
+.gitignore
+.DS_Store
+
+# Real device inventory, runtime state, and secrets
+config/devices.yaml
+config/pending-devices.json
+config/*.local.*
+pending-devices.json
+credentials.json
+sameuserproof*
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+id_ed25519*
+id_rsa*
+
+# Dependencies, build outputs, logs, and local test state
+node_modules
+dist
+packages/*/dist
+.vite
+*.tsbuildinfo
+logs
+*.jsonl
+*.log
+*.db
+*.sqlite*
+coverage
+.test-tmp
+
+# Editor backups
+*.bak
+*.orig
+*~
+*.swp

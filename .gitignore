@@ -1,11 +1,16 @@
 # Real device inventory & runtime state (keep local; track only config/devices.yaml.example)
 config/devices.yaml
 config/pending-devices.json
+config/*.local.*
 pending-devices.json
+credentials.json
+sameuserproof*
 
 # SSH private keys / certificates
 *.pem
 *.key
+*.p12
+*.pfx
 id_ed25519*
 id_rsa*
 
@@ -15,15 +20,22 @@ dist/
 .vite/
 *.tsbuildinfo
 
-# Runtime logs and audit trails
+# Runtime logs, databases, and audit trails
 logs/
 *.jsonl
+*.log
+*.db
+*.sqlite*
 
-# Local environment and OS files
+# Local environment, editor backups, and OS files
 .env
 .env.*
 !.env.example
 .DS_Store
+*.bak
+*.orig
+*~
+*.swp
 
 # Test & coverage artifacts
 coverage/
