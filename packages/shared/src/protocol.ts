@@ -1,10 +1,19 @@
+import { DEVICE_SESSION_MODES, type DeviceSessionMode } from './types.js';
+
 export type TerminalClientMessage =
   | { type: 'input'; data: string }
   | { type: 'resize'; cols: number; rows: number }
   | { type: 'ping' };
 
 export type TerminalServerMessage =
-  | { type: 'ready'; device: string; session: string; cols: number; rows: number }
+  | {
+      type: 'ready';
+      device: string;
+      session: string;
+      sessionMode?: DeviceSessionMode;
+      cols: number;
+      rows: number;
+    }
   | { type: 'output'; data: string }
   | { type: 'exit'; code: number | null; signal: string | null }
   | { type: 'error'; message: string }
@@ -68,10 +77,21 @@ export function parseTerminalServerMessage(raw: string): TerminalServerMessage |
         typeof parsed.cols === 'number' &&
         typeof parsed.rows === 'number'
       ) {
+        let sessionMode: DeviceSessionMode | undefined;
+        if (parsed.sessionMode !== undefined) {
+          if (
+            typeof parsed.sessionMode !== 'string' ||
+            !(DEVICE_SESSION_MODES as readonly string[]).includes(parsed.sessionMode)
+          ) {
+            return null;
+          }
+          sessionMode = parsed.sessionMode as DeviceSessionMode;
+        }
         return {
           type: 'ready',
           device: parsed.device,
           session: parsed.session,
+          ...(sessionMode !== undefined ? { sessionMode } : {}),
           cols: parsed.cols,
           rows: parsed.rows,
         };

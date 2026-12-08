@@ -5,6 +5,7 @@ import {
   assertDeviceOpAllowed,
   clampTerminalSize,
   parseTerminalClientMessage,
+  resolveDeviceSessionMode,
   SecurityError,
   type TailscaleIdentity,
   type TerminalServerMessage,
@@ -187,6 +188,7 @@ async function handleTerminalSocket(
       type: 'ready',
       device: opts.device.hostname,
       session: opts.session,
+      sessionMode: resolveDeviceSessionMode(opts.device),
       cols: opts.cols,
       rows: opts.rows,
     });

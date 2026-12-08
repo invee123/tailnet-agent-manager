@@ -1,4 +1,8 @@
-import { ALL_DEVICE_OPS, type PendingDeviceRegistration } from '@tailnet-console/shared';
+import {
+  ALL_DEVICE_OPS,
+  type DeviceSessionMode,
+  type PendingDeviceRegistration,
+} from '@tailnet-console/shared';
 import { approveRegistration, rejectRegistration, testPendingRegistration } from './api.js';
 import { el, makeField, makeInput, makeOpsCheckboxes, parseLines } from './dom.js';
 
@@ -125,6 +129,8 @@ export class IntakePendingList {
   private buildCard(reg: PendingDeviceRegistration): HTMLDivElement {
     const userInput = makeInput('SSH user', { value: reg.sshUser });
     const portInput = makeInput('22', { type: 'number', value: String(reg.sshPort) });
+    const sessionMode: DeviceSessionMode =
+      reg.sessionMode ?? (reg.os?.toLowerCase().includes('win') ? 'powershell' : 'tmux');
     const { row: opsRow, map: opMap } = makeOpsCheckboxes((op) => reg.suggestedOps.includes(op));
 
     const rootsWarnEl = el('div', { className: 'warn-text hidden' });
@@ -152,6 +158,7 @@ export class IntakePendingList {
       probeStatusEl.className = 'probe-status intake-probe-running';
       probeStatusEl.textContent = 'Probing SSH connection…';
       void testPendingRegistration(reg.hostname, {
+        sessionMode,
         sshUser: userInput.value.trim(),
         sshPort: Number(portInput.value || 22),
         allowedRoots: parseLines(rootsBox.value),
@@ -165,6 +172,9 @@ export class IntakePendingList {
             }
             if (res.tmuxOk !== undefined) {
               parts.push(res.tmuxOk ? 'tmux OK' : 'tmux missing');
+            }
+            if (res.powershellOk !== undefined) {
+              parts.push(res.powershellOk ? 'PowerShell OK' : 'PowerShell unavailable');
             }
             parts.push(`${res.latencyMs}ms`);
             probeStatusEl.className = 'probe-status probe-ok';
@@ -194,6 +204,7 @@ export class IntakePendingList {
       setActionsBusy(true);
       setBtnLabel(approveBtn, 'Approving…');
       void approveRegistration(reg.hostname, {
+        sessionMode,
         sshUser: userInput.value.trim(),
         sshPort: Number(portInput.value || 22),
         allowedOps: ALL_DEVICE_OPS.filter((op) => opMap.get(op)?.checked),

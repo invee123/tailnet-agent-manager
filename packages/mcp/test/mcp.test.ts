@@ -26,7 +26,21 @@ devices:
     tags: ["linux"]
     allowedOps: ["exec", "files-read", "files-write", "sessions"]
     allowedRoots: ["/home/alice"]
+  win-pc.tailnet-name.ts.net:
+    displayName: "Windows PC"
+    sshUser: alex
+    tags: ["windows"]
+    sessionMode: powershell
+    allowedOps: ["files-read", "files-write", "sessions"]
+    allowedRoots: ["/C:/Users/alex"]
 `;
+
+function textOf(result: { content?: Array<{ type: string; text?: string }> }): string {
+  for (const block of result.content ?? []) {
+    if (block.type === 'text' && typeof block.text === 'string') return block.text;
+  }
+  return '';
+}
 
 describe('MCP server over backend HTTP/WS API', () => {
   let backend: RunningBackendServer;
@@ -188,5 +202,45 @@ describe('MCP server over backend HTTP/WS API', () => {
       () => parseMcpToolFilterFromEnv({ TAILNET_CONSOLE_MCP_ALLOWED_TOOLS: 'nonexistent-tool' }),
       /Unknown MCP tool/,
     );
+  });
+
+  it('supports ephemeral powershell sessionMode devices over the MCP API', async () => {
+    const device = 'win-pc.tailnet-name.ts.net';
+
+    const listRes = await mcpClient.callTool({ name: 'list-devices', arguments: {} });
+    assert.equal(listRes.isError, undefined);
+    const listPayload = JSON.parse(textOf(listRes)) as {
+      devices: Array<{ hostname: string; sessionMode?: string }>;
+    };
+    const win = listPayload.devices.find((d) => d.hostname === device);
+    assert.ok(win, 'windows device should appear in list-devices');
+    assert.equal(win.sessionMode, 'powershell');
+
+    const startRes = await mcpClient.callTool({
+      name: 'start-session',
+      arguments: { device, name: 'agent-session' },
+    });
+    assert.equal(startRes.isError, true);
+    const startText = textOf(startRes);
+    assert.match(startText, /ephemeral PowerShell sessions/);
+    assert.match(startText, /WSL/);
+
+    const attachRes = await mcpClient.callTool({
+      name: 'attach-session',
+      arguments: { device, name: 'powershell', input: 'Get-Date\r', waitMs: 300 },
+    });
+    assert.equal(attachRes.isError, undefined);
+    const snapshot = JSON.parse(textOf(attachRes)) as {
+      sessionMode: string;
+      persistent: boolean;
+      output: string;
+    };
+    assert.equal(snapshot.sessionMode, 'powershell');
+    assert.equal(snapshot.persistent, false);
+    assert.match(
+      snapshot.output,
+      /\[mock-powershell\] connected on win-pc\.tailnet-name\.ts\.net/,
+    );
+    assert.match(snapshot.output, /\[mock-powershell\] ran: Get-Date/);
   });
 });

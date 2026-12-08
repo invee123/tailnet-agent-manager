@@ -71,12 +71,15 @@ devices:
     #   - rg
     #   - ls
 
-  # Managed Windows desktop over OpenSSH Server (or WSL SSH).
-  # Note: Ssh2Transport.exec uses POSIX single-quote escaping; only enable `exec` and `sessions`
-  # if the target SSH user's default shell is a POSIX shell (such as WSL or bash).
-  # Omit `exec` and `sessions` for native Windows cmd.exe OpenSSH targets, set
-  # SSH_HOST_KEY_CHECKING=disabled-tailscale on the hub, and authorize the hub key in
-  # C:\ProgramData\ssh\administrators_authorized_keys (ASCII) for Administrator accounts.
+  # Tier 1 (default): managed Windows desktop over native Windows OpenSSH Server.
+  # `sessions` + `sessionMode: powershell` gives a live ephemeral PowerShell terminal
+  # over an SSH PTY (the backend launches the hardcoded `powershell.exe -NoLogo`),
+  # and SFTP file access works with no extra setup. Keep `exec` omitted here:
+  # Ssh2Transport.exec uses POSIX single-quote escaping and is only safe when the
+  # SSH user's default shell is POSIX (WSL or bash). For native cmd.exe OpenSSH
+  # targets, set SSH_HOST_KEY_CHECKING=disabled-tailscale on the hub and authorize
+  # the hub key in C:\ProgramData\ssh\administrators_authorized_keys (ASCII) for
+  # Administrator accounts.
   windows-desktop.tailnet-name.ts.net:
     displayName: "Windows Desktop"
     transport: ssh
@@ -85,11 +88,28 @@ devices:
     tags:
       - windows
       - desktop
+    # `tmux` (default; persistent detached sessions on POSIX) or `powershell`
+    # (ephemeral live terminal for native Windows OpenSSH targets).
+    sessionMode: powershell
     allowedOps:
       - files-read
       - files-write
+      - sessions
     allowedRoots:
       - /C:/Users/youruser
+
+  # Tier 2 (optional): the same machine with WSL2 + Linux Tailscale enrolled as
+  # its own node. Adds POSIX `exec` and persistent resumable `tmux` sessions
+  # (`sessionMode: tmux`) on the Linux side. See README "Windows managed node
+  # setup" for the WSL2, systemd, tmux, and Tailscale steps.
+  # windows-desktop-wsl.tailnet-name.ts.net:
+  #   displayName: "Windows Desktop (WSL)"
+  #   transport: ssh
+  #   sshUser: youruser
+  #   sessionMode: tmux
+  #   tags: [windows, wsl]
+  #   allowedOps: [exec, files-read, files-write, sessions]
+  #   allowedRoots: [/home/youruser]
 
   # Optional additional tailnet nodes (examples, commented out):
   # secondary-mac.tailnet-name.ts.net:

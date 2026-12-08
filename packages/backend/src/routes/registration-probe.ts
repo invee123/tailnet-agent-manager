@@ -1,11 +1,17 @@
 import {
+  type DeviceSessionMode,
   type DeviceSummary,
   SecurityError,
   type SshProbeResult,
   validateMagicDnsHostname,
   validateSshUsername,
 } from '@tailnet-console/shared';
-import { parseValidatedPort, parseValidatedRoots } from '../config/devices.js';
+import { normalizeOsKey } from '../auth/tailscale-peers.js';
+import {
+  parseValidatedPort,
+  parseValidatedRoots,
+  parseValidatedSessionMode,
+} from '../config/devices.js';
 import { type BackendContext, readJsonBody, type RequestContext, sendJson } from '../router.js';
 import { assertNotSelfTarget } from './helpers.js';
 
@@ -23,6 +29,7 @@ export async function handleRegistrationProbe(
   let sshPort: number;
   let checkedRoots: string[];
   let checkTmux: boolean;
+  let sessionMode: DeviceSessionMode;
 
   try {
     hostname = validateMagicDnsHostname(rawHost);
@@ -61,6 +68,14 @@ export async function handleRegistrationProbe(
       throw new SecurityError('INVALID_REGISTRATION_INPUT', 'checkTmux must be a boolean', 400);
     }
     checkTmux = body.checkTmux ?? pending.suggestedOps.includes('sessions');
+    sessionMode =
+      parseValidatedSessionMode(
+        body.sessionMode,
+        'sessionMode',
+        'INVALID_REGISTRATION_INPUT',
+      ) ??
+      pending.sessionMode ??
+      (normalizeOsKey(pending.os ?? '') === 'windows' ? 'powershell' : 'tmux');
   } catch (err) {
     const statusCode = err instanceof SecurityError ? err.statusCode : 500;
     const outcome =
@@ -87,6 +102,7 @@ export async function handleRegistrationProbe(
     hostname,
     displayName: hostname,
     transport: 'ssh',
+    sessionMode,
     sshUser,
     sshPort,
     tags: [],
@@ -97,6 +113,7 @@ export async function handleRegistrationProbe(
   let sshOk = false;
   let sftpOk = false;
   let tmuxOk: boolean | undefined;
+  let powershellOk: boolean | undefined;
   let checkedRoot: string | undefined;
   let resolvedRoot: string | undefined;
   let error: string | undefined;
@@ -116,19 +133,35 @@ export async function handleRegistrationProbe(
     }
 
     if (checkTmux) {
-      try {
-        await ctx.transport.listSessions(probeDevice);
-        tmuxOk = true;
-      } catch (tmuxErr) {
-        tmuxOk = false;
-        error = tmuxErr instanceof Error ? tmuxErr.message : String(tmuxErr);
+      if (sessionMode === 'powershell' && ctx.transport.probePowerShell) {
+        try {
+          powershellOk = await ctx.transport.probePowerShell(probeDevice, {
+            connectTimeoutMs: ctx.inventory.defaults.connectTimeoutMs,
+          });
+          if (!powershellOk) {
+            error = 'PowerShell did not respond over SSH';
+          }
+        } catch (psErr) {
+          powershellOk = false;
+          error = psErr instanceof Error ? psErr.message : String(psErr);
+        }
+      } else {
+        try {
+          await ctx.transport.listSessions(probeDevice);
+          tmuxOk = true;
+        } catch (tmuxErr) {
+          tmuxOk = false;
+          error = tmuxErr instanceof Error ? tmuxErr.message : String(tmuxErr);
+        }
       }
     }
   } catch (probeErr) {
     error = probeErr instanceof Error ? probeErr.message : String(probeErr);
   }
 
-  const ok = sshOk && (checkedRoots.length === 0 || sftpOk) && (!checkTmux || tmuxOk === true);
+  const sessionCheckOk =
+    !checkTmux || (sessionMode === 'powershell' ? powershellOk === true : tmuxOk === true);
+  const ok = sshOk && (checkedRoots.length === 0 || sftpOk) && sessionCheckOk;
   const result: SshProbeResult = {
     ok,
     hostname,
@@ -138,6 +171,7 @@ export async function handleRegistrationProbe(
     sshOk,
     sftpOk,
     ...(tmuxOk !== undefined ? { tmuxOk } : {}),
+    ...(powershellOk !== undefined ? { powershellOk } : {}),
     ...(checkedRoot !== undefined ? { checkedRoot } : {}),
     ...(resolvedRoot !== undefined ? { resolvedRoot } : {}),
     ...(error !== undefined ? { error } : {}),

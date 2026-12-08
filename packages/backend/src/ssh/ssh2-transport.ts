@@ -8,6 +8,7 @@ import {
   type FileEntry,
   isTailscaleIp,
   quotePosixArg,
+  resolveDeviceSessionMode,
   SecurityError,
   type TmuxSessionInfo,
   validateArgv,
@@ -43,6 +44,19 @@ export { resolveSafeSftpWritePath, type SftpPathOps } from './sftp-ops.js';
 const DEFAULT_POOL_IDLE_TTL_MS = 45_000;
 const HOST_KEY_CACHE_TTL_MS = 15_000;
 const REMOTE_TMUX_PATH_PREFIX = 'export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin" && ';
+export const REMOTE_POWERSHELL_COMMAND = 'powershell.exe -NoLogo';
+export const POWERSHELL_PROBE_COMMAND = `powershell.exe -NoProfile -NonInteractive -EncodedCommand ${Buffer.from(
+  '$PSVersionTable.PSVersion.ToString()',
+  'utf16le',
+).toString('base64')}`;
+
+export function buildRemoteSessionCommand(device: DeviceSummary, sessionName: string): string {
+  const validName = validateSessionName(sessionName);
+  if (resolveDeviceSessionMode(device) === 'powershell') {
+    return REMOTE_POWERSHELL_COMMAND;
+  }
+  return `${REMOTE_TMUX_PATH_PREFIX}exec tmux new -A -s ${quotePosixArg(validName)}`;
+}
 
 export interface Ssh2TransportOptions {
   connectTimeoutMs: number;
@@ -50,6 +64,7 @@ export interface Ssh2TransportOptions {
   privateKeyPath?: string;
   localApiClient?: TailscaleLocalApiClient;
   resolveHostIp?: (hostname: string) => Promise<string>;
+  createClient?: () => Client;
   idleTtlMs?: number;
 }
 
@@ -213,7 +228,7 @@ export class Ssh2Transport implements SshTransport {
     };
 
     return new Promise((resolve, reject) => {
-      const conn = new Client();
+      const conn = this.options.createClient ? this.options.createClient() : new Client();
       let settled = false;
 
       conn.once('ready', () => {
@@ -446,7 +461,29 @@ export class Ssh2Transport implements SshTransport {
     );
   }
 
+  async probePowerShell(
+    device: DeviceSummary,
+    options?: { connectTimeoutMs?: number },
+  ): Promise<boolean> {
+    const timeoutMs = options?.connectTimeoutMs ?? this.options.connectTimeoutMs;
+    try {
+      return await this.withPooledConnection(
+        device,
+        async (conn) => {
+          const res = await this.execRawCommand(conn, POWERSHELL_PROBE_COMMAND, timeoutMs);
+          return res.exitCode === 0 && /^\d+\.\d+/.test(res.stdout.trim());
+        },
+        timeoutMs,
+      );
+    } catch {
+      return false;
+    }
+  }
+
   async listSessions(device: DeviceSummary): Promise<TmuxSessionInfo[]> {
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      return [];
+    }
     const cmd =
       REMOTE_TMUX_PATH_PREFIX +
       buildSafePosixCommand(['tmux', 'list-sessions', '-F', TMUX_LIST_FORMAT]);
@@ -464,6 +501,13 @@ export class Ssh2Transport implements SshTransport {
 
   async startSession(device: DeviceSummary, sessionName: string, cwd?: string): Promise<void> {
     const validName = validateSessionName(sessionName);
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      throw new SecurityError(
+        'SESSION_MODE_EPHEMERAL',
+        `Device "${device.hostname}" uses ephemeral PowerShell sessions (live WebSocket terminal only; detached tmux sessions are not available). Enroll WSL for persistent tmux sessions.`,
+        409,
+      );
+    }
     const args = ['tmux', 'new-session', '-d', '-A', '-s', validName];
     if (cwd !== undefined) {
       args.push('-c', validateRemotePath(cwd, device.allowedRoots));
@@ -479,6 +523,13 @@ export class Ssh2Transport implements SshTransport {
 
   async killSession(device: DeviceSummary, sessionName: string): Promise<void> {
     const validName = validateSessionName(sessionName);
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      throw new SecurityError(
+        'SESSION_MODE_EPHEMERAL',
+        `Device "${device.hostname}" uses ephemeral PowerShell sessions (live WebSocket terminal only; detached tmux sessions are not available). Enroll WSL for persistent tmux sessions.`,
+        409,
+      );
+    }
     const cmd =
       REMOTE_TMUX_PATH_PREFIX + buildSafePosixCommand(['tmux', 'kill-session', '-t', validName]);
     await this.withPooledConnection(device, async (conn) => {
@@ -495,11 +546,10 @@ export class Ssh2Transport implements SshTransport {
     cols: number,
     rows: number,
   ): Promise<PtyChannel> {
-    const validName = validateSessionName(sessionName);
+    const command = buildRemoteSessionCommand(device, sessionName);
     const conn = await this.connect(device);
 
     const stream = await new Promise<ClientChannel>((resolve, reject) => {
-      const command = `${REMOTE_TMUX_PATH_PREFIX}exec tmux new -A -s ${quotePosixArg(validName)}`;
       conn.exec(
         command,
         { pty: { term: 'xterm-256color', cols, rows } },

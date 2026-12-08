@@ -54,6 +54,8 @@ export interface SshTransport {
 
   resolveHomeDir?(device: DeviceSummary, options?: { connectTimeoutMs?: number }): Promise<string>;
 
+  probePowerShell?(device: DeviceSummary, options?: { connectTimeoutMs?: number }): Promise<boolean>;
+
   close?(): Promise<void> | void;
 }
 
@@ -121,6 +123,14 @@ export class RoutingTransport implements SshTransport {
       );
     }
     return target.resolveHomeDir(device, options);
+  }
+
+  probePowerShell(
+    device: DeviceSummary,
+    options?: { connectTimeoutMs?: number },
+  ): Promise<boolean> {
+    const target = this.pick(device);
+    return target.probePowerShell ? target.probePowerShell(device, options) : Promise.resolve(false);
   }
 
   async close(): Promise<void> {

@@ -5,6 +5,7 @@ import { Terminal } from '@xterm/xterm';
 import {
   type DeviceSummary,
   parseTerminalServerMessage,
+  resolveDeviceSessionMode,
   type TerminalClientMessage,
   type TmuxSessionInfo,
 } from '@tailnet-console/shared';
@@ -16,6 +17,11 @@ import {
   RECONNECT_LAST_OPTION_VALUE,
   resolveAutoReconnectSession,
 } from './last-session-store.js';
+import {
+  formatLiveStatus,
+  getTerminalToolbarState,
+  type TerminalToolbarState,
+} from './terminal-mode.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
@@ -66,6 +72,8 @@ export class TerminalView {
 
   private readonly sessionSelect: HTMLSelectElement;
   private readonly sessionInput: HTMLInputElement;
+  private readonly toolbarSep: HTMLSpanElement;
+  private readonly modeBadge: HTMLSpanElement;
   private readonly attachBtn: HTMLButtonElement;
   private readonly reconnectLastBtn: HTMLButtonElement;
   private readonly detachBtn: HTMLButtonElement;
@@ -144,12 +152,16 @@ export class TerminalView {
       this.statusText,
     );
 
+    this.toolbarSep = el('span', { className: 'term-toolbar-sep', attrs: { 'aria-hidden': 'true' } });
+    this.modeBadge = el('span', { className: 'badge term-mode-badge hidden' });
+
     const toolbar = el(
       'div',
       { className: 'toolbar term-toolbar' },
       this.sessionSelect,
       this.sessionInput,
-      el('span', { className: 'term-toolbar-sep', attrs: { 'aria-hidden': 'true' } }),
+      this.toolbarSep,
+      this.modeBadge,
       this.attachBtn,
       this.reconnectLastBtn,
       this.detachBtn,
@@ -216,7 +228,25 @@ export class TerminalView {
     this.attachBtn.disabled = true;
     this.killBtn.disabled = true;
     this.refreshBtn.disabled = true;
+    this.applyToolbarState(getTerminalToolbarState(null));
     this.setStatus('none', 'No device selected');
+  }
+
+  private applyToolbarState(state: TerminalToolbarState): void {
+    const hideTmux = !state.showTmuxControls;
+    this.sessionSelect.classList.toggle('hidden', hideTmux);
+    this.sessionInput.classList.toggle('hidden', hideTmux);
+    this.toolbarSep.classList.toggle('hidden', hideTmux);
+    this.reconnectLastBtn.classList.toggle('hidden', hideTmux);
+    this.refreshBtn.classList.toggle('hidden', hideTmux);
+    this.killBtn.classList.toggle('hidden', hideTmux);
+
+    this.modeBadge.classList.toggle('hidden', state.modeBadgeText === null);
+    this.modeBadge.textContent = state.modeBadgeText ?? '';
+    this.modeBadge.title = state.modeBadgeTitle ?? '';
+
+    this.attachBtn.textContent = state.attachLabel;
+    this.detachBtn.textContent = state.detachLabel;
   }
 
   setDevice(device: DeviceSummary | null): void {
@@ -233,24 +263,40 @@ export class TerminalView {
     if (!device) {
       this.terminal.blur();
     }
-    const canSessions = Boolean(device && device.allowedOps.includes('sessions'));
-    this.attachBtn.disabled = !canSessions;
-    this.killBtn.disabled = !canSessions;
-    this.refreshBtn.disabled = !canSessions;
 
-    const lastSession = device ? this.lastSessionStore.get(device.hostname) : null;
+    const toolbarState = getTerminalToolbarState(device);
+    this.applyToolbarState(toolbarState);
+
+    const canSessions = toolbarState.mode === 'tmux' || toolbarState.mode === 'powershell';
+    this.attachBtn.disabled = !canSessions;
+    this.killBtn.disabled = toolbarState.mode !== 'tmux';
+    this.refreshBtn.disabled = toolbarState.mode !== 'tmux';
+
+    const lastSession =
+      device && toolbarState.mode === 'tmux' ? this.lastSessionStore.get(device.hostname) : null;
     this.sessionInput.value = lastSession ?? 'main';
     this.renderSessions([]);
 
-    if (!device) {
-      this.setStatus('none', 'No device selected');
+    if (toolbarState.mode === 'none') {
+      this.setStatus('none', toolbarState.idleStatus);
       return;
     }
-    if (!canSessions) {
-      this.setStatus('warn', 'sessions op disabled');
-      this.terminal.writeln(`\r\n[policy] "sessions" op is disabled on ${device.hostname}`);
+    if (toolbarState.mode === 'disabled') {
+      this.setStatus('warn', toolbarState.idleStatus);
+      for (const line of toolbarState.connectBannerLines) {
+        this.terminal.writeln(`\r\n${line}`);
+      }
       return;
     }
+    if (toolbarState.mode === 'powershell') {
+      this.setStatus('idle', toolbarState.idleStatus);
+      toolbarState.connectBannerLines.forEach((line, idx) => {
+        this.terminal.writeln(idx === 0 ? `\r\n${line}` : line);
+      });
+      this.syncReconnectControls();
+      return;
+    }
+
     const willTryAutoReconnect = lastSession !== null;
     this.autoReconnectPending = willTryAutoReconnect;
     this.setStatus(
@@ -264,21 +310,16 @@ export class TerminalView {
     if (this.device?.hostname !== device.hostname) return;
     const prevCanSessions = this.device.allowedOps.includes('sessions');
     const canSessions = device.allowedOps.includes('sessions');
-    this.device = device;
-    this.attachBtn.disabled = !canSessions;
-    this.killBtn.disabled = !canSessions;
-    this.refreshBtn.disabled = !canSessions;
-    this.syncReconnectControls();
+    const prevMode = resolveDeviceSessionMode(this.device);
+    const nextMode = resolveDeviceSessionMode(device);
 
-    if (!canSessions) {
-      this.detach();
-      this.setStatus('warn', 'sessions op disabled');
+    if (prevCanSessions !== canSessions || prevMode !== nextMode) {
+      this.setDevice(device);
       return;
     }
-    if (!prevCanSessions && canSessions) {
-      this.setStatus('idle', 'Disconnected');
-      void this.refreshSessions();
-    }
+
+    this.device = device;
+    this.syncReconnectControls();
   }
 
   fit(): void {
@@ -301,21 +342,32 @@ export class TerminalView {
   }
 
   private syncReconnectControls(): void {
-    const canSessions = Boolean(this.device && this.device.allowedOps.includes('sessions'));
-    const lastSession = this.device ? this.lastSessionStore.get(this.device.hostname) : null;
+    const canTmux = Boolean(
+      this.device &&
+        this.device.allowedOps.includes('sessions') &&
+        resolveDeviceSessionMode(this.device) === 'tmux',
+    );
+    const lastSession =
+      this.device && canTmux ? this.lastSessionStore.get(this.device.hostname) : null;
     this.reconnectLastBtn.textContent = lastSession ? `Reconnect: ${lastSession}` : 'Reconnect Last';
     this.reconnectLastBtn.title = lastSession
       ? `Reconnect to last accessed tmux session (${lastSession})`
       : 'No previously accessed tmux session for this device';
     this.reconnectLastBtn.disabled =
-      !canSessions || !lastSession || this.activeSession === lastSession;
+      !canTmux || !lastSession || this.activeSession === lastSession;
   }
 
   private async refreshSessions(options?: {
     autoReconnect?: boolean;
     silent?: boolean;
   }): Promise<void> {
-    if (!this.device || !this.device.allowedOps.includes('sessions')) return;
+    if (
+      !this.device ||
+      !this.device.allowedOps.includes('sessions') ||
+      resolveDeviceSessionMode(this.device) !== 'tmux'
+    ) {
+      return;
+    }
     const targetHostname = this.device.hostname;
     const selectionSeq = this.deviceSelectionSeq;
     this.sessionsAbortController?.abort();
@@ -414,7 +466,13 @@ export class TerminalView {
   }
 
   private reconnectLastSession(): void {
-    if (!this.device || !this.device.allowedOps.includes('sessions')) return;
+    if (
+      !this.device ||
+      !this.device.allowedOps.includes('sessions') ||
+      resolveDeviceSessionMode(this.device) !== 'tmux'
+    ) {
+      return;
+    }
     const lastSession = this.lastSessionStore.get(this.device.hostname);
     if (!lastSession) {
       this.onError(`No previously accessed tmux session recorded for ${this.device.hostname}`);
@@ -426,7 +484,8 @@ export class TerminalView {
 
   private attach(explicitSession?: string): void {
     if (!this.device) return;
-    const session = (explicitSession ?? this.sessionInput.value).trim();
+    const mode = resolveDeviceSessionMode(this.device);
+    const session = mode === 'powershell' ? 'powershell' : (explicitSession ?? this.sessionInput.value).trim();
     if (!session) {
       this.onError('Enter a tmux session name before attaching');
       return;
@@ -442,7 +501,10 @@ export class TerminalView {
     const url = sessionWsUrl(deviceHostname, session, cols, rows);
 
     this.activeSession = session;
-    this.setStatus('connecting', `Connecting: ${session}`);
+    this.setStatus(
+      'connecting',
+      mode === 'powershell' ? 'Connecting: PowerShell' : `Connecting: ${session}`,
+    );
     this.detachBtn.disabled = false;
     this.syncReconnectControls();
 
@@ -457,21 +519,30 @@ export class TerminalView {
       if (!msg) return;
       if (msg.type === 'ready') {
         this.onClearError?.();
-        this.lastSessionStore.set(deviceHostname, msg.session);
+        const readyMode = msg.sessionMode ?? mode;
         this.activeSession = msg.session;
-        this.sessionInput.value = msg.session;
-        this.setStatus('live', `Attached: ${msg.session}`);
+        if (readyMode === 'tmux') {
+          this.lastSessionStore.set(deviceHostname, msg.session);
+          this.sessionInput.value = msg.session;
+          void this.refreshSessions({ silent: true });
+        }
+        this.setStatus('live', formatLiveStatus(readyMode, msg.session));
         this.syncReconnectControls();
         if (this.termContainer.clientWidth > 0 && this.termContainer.clientHeight > 0) {
           this.terminal.focus();
         }
-        void this.refreshSessions({ silent: true });
       } else if (msg.type === 'output') {
         this.terminal.write(msg.data);
       } else if (msg.type === 'exit') {
-        this.terminal.writeln(`\r\n[session exited code=${msg.code ?? 'null'}]`);
+        this.terminal.writeln(
+          mode === 'powershell'
+            ? `\r\n[powershell exited code=${msg.code ?? 'null'}]`
+            : `\r\n[session exited code=${msg.code ?? 'null'}]`,
+        );
         this.detach();
-        void this.refreshSessions();
+        if (mode === 'tmux') {
+          void this.refreshSessions();
+        }
       } else if (msg.type === 'error') {
         receivedServerError = true;
         this.onError(msg.message);
@@ -515,7 +586,7 @@ export class TerminalView {
   }
 
   private async killCurrentSession(): Promise<void> {
-    if (!this.device) return;
+    if (!this.device || resolveDeviceSessionMode(this.device) !== 'tmux') return;
     const targetHostname = this.device.hostname;
     const target = this.activeSession || this.sessionInput.value.trim();
     if (!target) return;

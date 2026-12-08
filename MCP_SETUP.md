@@ -235,21 +235,21 @@ curl -fsS http://<hub-tailnet-ip>:8420/api/devices
 
 | Tool | Required `allowedOps` | Purpose & Limits |
 | --- | --- | --- |
-| `list-devices` | *(none)* | Discover exact MagicDNS hostnames, `transport`, `allowedOps`, and `allowedRoots` |
+| `list-devices` | *(none)* | Discover exact MagicDNS hostnames, `transport`, `sessionMode` (`tmux` vs `powershell`), `allowedOps`, and `allowedRoots` |
 | `run-command` | `exec` | Execute `argv: string[]` (never shell strings). 1 MiB output cap; backend caps `timeoutMs` at 120s, MCP HTTP client aborts at 35s |
 | `list-files` | `files-read` | List directory entries inside `allowedRoots` |
 | `read-file` | `files-read` | Read UTF-8 text or base64 binary (`<=10 MiB`) inside `allowedRoots` |
 | `write-file` | `files-write` | Write UTF-8 text or base64 binary (`<=25 MiB`) inside `allowedRoots` |
-| `start-session` | `sessions` | Create or ensure a detached `tmux` session named `[a-zA-Z0-9._-]` |
-| `attach-session` | `sessions` | Send optional `input` (include `\n` to execute), collect output (`waitMs`: 50–10,000ms, `stripAnsi` default `true`), detach cleanly, and return `webUrl` + `wsUrl` |
+| `start-session` | `sessions` | Create or ensure a detached persistent `tmux` session named `[a-zA-Z0-9._-]` on `sessionMode: tmux` devices (POSIX / WSL2 nodes). On `sessionMode: powershell` devices (native Windows OpenSSH), detached session creation is rejected with `409 SESSION_MODE_EPHEMERAL` — attach directly instead. |
+| `attach-session` | `sessions` | Send optional `input` (include `\n` to execute), collect output (`waitMs`: 50–10,000ms, `stripAnsi` default `true`), and return `webUrl` + `wsUrl`. On `sessionMode: tmux` devices it detaches cleanly without killing `tmux` (`persistent: true`). On `sessionMode: powershell` devices it streams a live ephemeral PowerShell terminal (`persistent: false`) that exits when you disconnect. |
 
 ### Local Model System Prompt / Usage Rules (Copy/Paste)
 
 ```text
 You have access to the `tailnet-console` MCP server to inspect and manage Tailscale devices through the hub.
-- Always call `list-devices` first to discover exact MagicDNS hostnames, `allowedOps`, and `allowedRoots`.
+- Always call `list-devices` first to discover exact MagicDNS hostnames, `sessionMode` (`tmux` vs `powershell`), `allowedOps`, and `allowedRoots`.
 - For `run-command`, pass an explicit `argv` array (never raw shell strings).
-- For tasks longer than 30 seconds, stateful work, or interactive programs, use `start-session` + `attach-session` (the MCP HTTP client aborts `run-command` at 35s).
+- For tasks longer than 30 seconds, stateful work, or interactive programs on `sessionMode: tmux` devices, use `start-session` + `attach-session` (the MCP HTTP client aborts `run-command` at 35s). On `sessionMode: powershell` devices, skip `start-session` and connect directly with `attach-session` (`persistent: false`).
 - Prefer `list-files`, `read-file`, and `write-file` over shell commands when inspecting or editing files.
 - Treat `403` `allowedOps` or `allowedRoots` errors as hard policy boundaries—report the missing capability or root rather than attempting a workaround.
 - Never pass secrets or tokens in command `argv` or file paths; all allow, deny, and error events are logged to `audit.jsonl`.
@@ -272,7 +272,7 @@ You have access to the `tailnet-console` MCP server to inspect and manage Tailsc
 
 - **Linux (`transport: ssh`):** Tailscale SSH or OpenSSH + SFTP + `tmux` (supports `exec`, `files-read`, `files-write`, `sessions`).
 - **Remote macOS (`transport: ssh`):** Enable Remote Login or Tailscale SSH, enable **"Allow full disk access for remote users"** if accessing `Documents`/`Desktop`/`Downloads`, and install `tmux` (`brew install tmux`).
-- **Windows (`transport: ssh`):** OpenSSH Server or WSL SSH; SFTP `allowedRoots` use `/C:/Users/...` (backslashes forbidden). Omit `exec` and `sessions` from `allowedOps` for native Windows `cmd.exe` OpenSSH (`exec` POSIX quoting and `tmux` require WSL/POSIX).
+- **Windows (`transport: ssh`):** Two tiers. **Tier 1 (default):** native Windows OpenSSH Server with SFTP (`allowedRoots` like `/C:/Users/...`; backslashes forbidden) and a live ephemeral PowerShell terminal (`sessions` with `sessionMode: powershell`). Keep `exec` omitted for native `cmd.exe` OpenSSH (POSIX quoting and `tmux` require POSIX). **Tier 2 (optional):** for persistent detached agent sessions (`tmux`) and POSIX `exec`, also install WSL2 + Linux Tailscale on the Windows machine and enroll the WSL distro as its own node with `sessionMode: tmux` — see [README → Windows managed node setup](README.md#windows-managed-node-setup).
 
 ### Enrolling a Managed Node
 

@@ -1,5 +1,6 @@
 import WebSocket from 'ws';
 import {
+  type DeviceSessionMode,
   type DeviceSummary,
   type ExecRequest,
   type ExecResult,
@@ -25,6 +26,8 @@ export interface AttachSessionOptions {
 export interface AttachSessionResult {
   device: string;
   session: string;
+  sessionMode: DeviceSessionMode;
+  persistent: boolean;
   output: string;
   wsUrl: string;
   webUrl: string;
@@ -149,6 +152,7 @@ export class BackendClient {
       const chunks: string[] = [];
       let collectedBytes = 0;
       let ready = false;
+      let sessionMode: DeviceSessionMode = 'tmux';
       let settled = false;
       let exited = false;
       let exitCode: number | null = null;
@@ -167,6 +171,8 @@ export class BackendClient {
           resolve({
             device: options.device,
             session,
+            sessionMode,
+            persistent: sessionMode === 'tmux',
             output: cleanTerminalOutput(chunks.join(''), stripAnsi),
             wsUrl,
             webUrl: this.baseUrl,
@@ -188,6 +194,7 @@ export class BackendClient {
         if (msg.type === 'ready') {
           clearTimeout(connectTimeout);
           ready = true;
+          sessionMode = msg.sessionMode ?? 'tmux';
           if (options.input !== undefined && options.input.length > 0) {
             ws.send(JSON.stringify({ type: 'input', data: options.input }));
           }

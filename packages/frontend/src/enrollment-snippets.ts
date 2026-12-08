@@ -33,7 +33,7 @@ function quotePowerShell(value: string): string {
   return `'${value.replace(/'/g, "''")}'`;
 }
 
-function buildWindowsSetupSnippet(pubKey: string): string {
+export function buildWindowsSetupSnippet(pubKey: string): string {
   return [
     'Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0',
     'Set-Service -Name sshd -StartupType Automatic',
@@ -59,6 +59,34 @@ function buildWindowsSetupSnippet(pubKey: string): string {
     'Restart-Service sshd',
     '$root = "/" + ($env:USERPROFILE -replace "\\\\", "/")',
     'Write-Host "SSH User: $env:USERNAME | SFTP Root: $root"',
+  ].join('\n');
+}
+
+export function buildWindowsRegistrationSnippet(baseUrl: string): string {
+  return (
+    `$root = "/" + ($env:USERPROFILE -replace "\\\\", "/"); ` +
+    `$body = @{ displayName = $env:COMPUTERNAME; os = "windows"; sessionMode = "powershell"; sshUser = $env:USERNAME; sshPort = 22; suggestedRoots = @($root); suggestedOps = @("files-read","files-write","sessions") } | ConvertTo-Json; ` +
+    `Invoke-RestMethod -Method Post -Uri "${baseUrl}/api/registrations" -ContentType "application/json" -Body $body`
+  );
+}
+
+export function buildWindowsWslUpgradeSnippet(): string {
+  return [
+    '# 1. Admin PowerShell: install WSL2 Ubuntu (reboot if prompted) & keep default NAT networking',
+    'wsl --install -d Ubuntu',
+    '',
+    '# 2. Inside Ubuntu: enable systemd, install tmux + Tailscale SSH, then restart WSL',
+    'printf "[boot]\\nsystemd=true\\n" | sudo tee /etc/wsl.conf >/dev/null',
+    'sudo apt-get update && sudo apt-get install -y tmux',
+    'curl -fsSL https://tailscale.com/install.sh | sh',
+    'sudo tailscale up --ssh',
+    '# From PowerShell, restart WSL so systemd takes effect:',
+    '# wsl --shutdown',
+    '',
+    '# 3. PowerShell: keep WSL awake at logon so its tailnet node stays online after reboot',
+    '$action = New-ScheduledTaskAction -Execute "wsl.exe" -Argument "-d Ubuntu -- bash -lc `"tailscale status >/dev/null 2>&1; sleep infinity`""',
+    '$trigger = New-ScheduledTaskTrigger -AtLogOn',
+    'Register-ScheduledTask -TaskName "WSL-Tailscale-KeepAlive" -Action $action -Trigger $trigger -Force | Out-Null',
   ].join('\n');
 }
 
@@ -170,7 +198,7 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
         makeSnippetRow(
           'Setup OpenSSH + authorize hub key on Windows (Admin PowerShell)',
           buildWindowsSetupSnippet(pubKey),
-          'Installs OpenSSH Server, opens TCP 22 to Tailscale on Public/Private profiles, and writes the key in ASCII.',
+          'Enables SFTP File Explorer and live PowerShell terminals with zero extra Windows setup (writes key in ASCII).',
           'powershell',
         ),
       );
@@ -204,10 +232,7 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
     `curl -sS -w '\\nHTTP %{http_code}\\n' -X POST ${baseUrl}/api/registrations -H 'Content-Type: application/json' ` +
     `-d "{\\"displayName\\":\\"$(hostname -s)\\",\\"os\\":\\"$(uname -s)\\",\\"sshUser\\":\\"$(whoami)\\",\\"sshPort\\":22,\\"suggestedRoots\\":[\\"$HOME\\"],\\"suggestedOps\\":[\\"exec\\",\\"files-read\\"]}"`;
 
-  const psCmd =
-    `$root = "/" + ($env:USERPROFILE -replace "\\\\", "/"); ` +
-    `$body = @{ displayName = $env:COMPUTERNAME; os = "windows"; sshUser = $env:USERNAME; sshPort = 22; suggestedRoots = @($root); suggestedOps = @("files-read","files-write") } | ConvertTo-Json; ` +
-    `Invoke-RestMethod -Method Post -Uri "${baseUrl}/api/registrations" -ContentType "application/json" -Body $body`;
+  const psCmd = buildWindowsRegistrationSnippet(baseUrl);
 
   const helperCmd =
     `./scripts/register-device.sh --hub ${baseUrl} --user $(whoami) --root "$HOME" --install-hub-key`;
@@ -228,8 +253,14 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
     makeSnippetRow(
       'Windows PowerShell one-liner',
       psCmd,
-      'Registers SFTP file access for $env:USERPROFILE (use WSL for exec and tmux sessions).',
+      'Registers SFTP file access and live PowerShell terminal (sessionMode: powershell) for $env:USERPROFILE.',
       'powershell',
+    ),
+    makeSnippetRow(
+      'Optional: Upgrade Windows with WSL2 + Tailscale (persistent tmux + exec)',
+      buildWindowsWslUpgradeSnippet(),
+      'Enrolls WSL2 as its own tailnet node with persistent tmux sessions and POSIX exec; keep WSL in default NAT networking.',
+      'wsl',
     ),
   );
 
@@ -238,7 +269,7 @@ export function createEnrollmentSnippetsSection(baseUrl: string): EnrollmentSnip
       className: 'muted-text',
       text:
         'macOS targets: turn on Remote Login (SSH), enable "Allow full disk access for remote users" if exposing Documents/Desktop/Downloads, and run `brew install tmux` for sessions. ' +
-        'Windows targets: enable OpenSSH Server, allow TCP port 22 from Tailscale on both Private and Public firewall profiles, authorize the hub key in C:\\ProgramData\\ssh\\administrators_authorized_keys (ASCII/no BOM for Admin accounts), use `/C:/Users/...` SFTP paths, and use WSL for `exec` or `tmux` sessions.',
+        'Windows targets: enable OpenSSH Server, allow TCP port 22 from Tailscale on both Private and Public firewall profiles, authorize the hub key in C:\\ProgramData\\ssh\\administrators_authorized_keys (ASCII/no BOM for Admin accounts), and use `/C:/Users/...` SFTP paths. Live PowerShell terminals work by default (`sessionMode: powershell`); enroll WSL2 later if you want persistent `tmux` sessions and POSIX `exec`.',
     }),
   );
 

@@ -1,8 +1,10 @@
 import {
   ALL_DEVICE_OPS,
   type DeviceOp,
+  type DeviceSessionMode,
   type DeviceSummary,
   type PendingDeviceRegistration,
+  resolveDeviceSessionMode,
   type TailscalePeerInfo,
 } from '@tailnet-console/shared';
 import {
@@ -59,7 +61,7 @@ export class IntakeDeviceForm {
   private rootsAutoSynced = false;
   private discoverSeq = 0;
   private discoverAbort: AbortController | null = null;
-  private dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
+  private dirtyDuringProbe = { sshUser: false, roots: false, ops: false, sessionMode: false };
 
   private readonly peersWrap: HTMLDivElement;
   private readonly scanBtn: HTMLButtonElement;
@@ -69,6 +71,7 @@ export class IntakeDeviceForm {
   private readonly displayNameInput: HTMLInputElement;
   private readonly sshUserInput: HTMLInputElement;
   private readonly sshPortInput: HTMLInputElement;
+  private readonly sessionModeSelect: HTMLSelectElement;
   private readonly tagsInput: HTMLInputElement;
   private readonly rootsTextarea: HTMLTextAreaElement;
   private readonly commandsTextarea: HTMLTextAreaElement;
@@ -105,6 +108,19 @@ export class IntakeDeviceForm {
     this.displayNameInput = makeInput('Display name (optional)');
     this.sshUserInput = makeInput('SSH username (e.g. youruser)');
     this.sshPortInput = makeInput('22', { type: 'number', min: '1', max: '65535', value: '22' });
+    this.sessionModeSelect = el(
+      'select',
+      {
+        className: 'select',
+        on: {
+          change: () => {
+            this.dirtyDuringProbe.sessionMode = true;
+          },
+        },
+      },
+      el('option', { value: 'tmux', text: 'tmux (POSIX persistent)' }),
+      el('option', { value: 'powershell', text: 'PowerShell (Windows live)' }),
+    );
     this.tagsInput = makeInput('Tags comma-separated (e.g. linux, gpu)');
     this.rootsTextarea = el('textarea', {
       className: 'input textarea',
@@ -196,6 +212,7 @@ export class IntakeDeviceForm {
       makeField('Display Name', this.displayNameInput),
       sshUserField,
       makeField('SSH Port', this.sshPortInput),
+      makeField('Terminal Session Mode', this.sessionModeSelect),
       makeField('Tags', this.tagsInput),
       opsField,
       rootsField,
@@ -269,7 +286,7 @@ export class IntakeDeviceForm {
     this.cancelActiveDiscovery();
     this.selectedPeerOs = null;
     this.rootsAutoSynced = false;
-    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false, sessionMode: false };
     this.editingHostname = device.hostname;
     this.formTitleEl.textContent = `Edit Remote Device: ${device.hostname}`;
     this.hostnameInput.value = device.hostname;
@@ -277,6 +294,7 @@ export class IntakeDeviceForm {
     this.displayNameInput.value = device.displayName;
     this.sshUserInput.value = device.sshUser ?? '';
     this.sshPortInput.value = String(device.sshPort ?? 22);
+    this.sessionModeSelect.value = resolveDeviceSessionMode(device);
     this.tagsInput.value = device.tags.join(', ');
     this.rootsTextarea.value = device.allowedRoots.join('\n');
     this.commandsTextarea.value = (device.allowedCommands ?? []).join('\n');
@@ -293,7 +311,7 @@ export class IntakeDeviceForm {
     this.cancelActiveDiscovery();
     this.selectedPeerOs = null;
     this.rootsAutoSynced = false;
-    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false, sessionMode: false };
     this.editingHostname = null;
     this.editSelectEl.value = '';
     this.formTitleEl.textContent = 'Add Remote SSH Device';
@@ -302,6 +320,7 @@ export class IntakeDeviceForm {
     this.displayNameInput.value = '';
     this.sshUserInput.value = '';
     this.sshPortInput.value = '22';
+    this.sessionModeSelect.value = 'tmux';
     this.tagsInput.value = '';
     this.rootsTextarea.value = '';
     this.commandsTextarea.value = '';
@@ -361,7 +380,7 @@ export class IntakeDeviceForm {
     overwriteEdited: boolean;
   }): Promise<void> {
     this.cancelActiveDiscovery();
-    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false };
+    this.dirtyDuringProbe = { sshUser: false, roots: false, ops: false, sessionMode: false };
 
     const seq = ++this.discoverSeq;
     const controller = new AbortController();
@@ -405,6 +424,12 @@ export class IntakeDeviceForm {
           for (const [op, cb] of this.opCheckboxes.entries()) {
             cb.checked = result.recommendedOps.includes(op);
           }
+        }
+        if (
+          result.recommendedSessionMode &&
+          (opts.overwriteEdited || !this.dirtyDuringProbe.sessionMode)
+        ) {
+          this.sessionModeSelect.value = result.recommendedSessionMode;
         }
       }
 
@@ -534,6 +559,7 @@ export class IntakeDeviceForm {
               this.displayNameInput.value = defaults.displayName;
               this.sshUserInput.value = defaults.sshUser;
               this.sshPortInput.value = String(defaults.sshPort);
+              this.sessionModeSelect.value = defaults.sessionMode;
               this.tagsInput.value = defaults.tags.join(', ');
               this.rootsTextarea.value = defaults.allowedRoots.join('\n');
               for (const [op, cb] of this.opCheckboxes.entries()) {
@@ -589,6 +615,7 @@ export class IntakeDeviceForm {
     const body = {
       displayName: this.displayNameInput.value.trim() || undefined,
       transport: 'ssh' as const,
+      sessionMode: this.sessionModeSelect.value as DeviceSessionMode,
       sshUser: this.sshUserInput.value.trim(),
       sshPort: Number(this.sshPortInput.value || 22),
       tags: this.tagsInput.value

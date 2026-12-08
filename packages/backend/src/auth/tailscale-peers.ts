@@ -1,6 +1,7 @@
 import os from 'node:os';
 import {
   type DeviceOp,
+  type DeviceSessionMode,
   type DeviceSummary,
   type PendingDeviceRegistration,
   type TailscalePeerInfo,
@@ -71,9 +72,13 @@ export function normalizeOsKey(osName: string): NormalizedOsKey {
   return 'other';
 }
 
+export function defaultSessionModeForOs(osName: string): DeviceSessionMode {
+  return normalizeOsKey(osName) === 'windows' ? 'powershell' : 'tmux';
+}
+
 export function defaultOpsForOs(osName: string): DeviceOp[] {
   if (normalizeOsKey(osName) === 'windows') {
-    return ['files-read', 'files-write'];
+    return ['files-read', 'files-write', 'sessions'];
   }
   return ['exec', 'files-read', 'files-write', 'sessions'];
 }
@@ -255,6 +260,7 @@ function normalizePeerNode(
     pendingReg && pendingReg.suggestedOps.length > 0
       ? [...pendingReg.suggestedOps]
       : defaultOpsForOs(osName);
+  const suggestedSessionMode = pendingReg?.sessionMode ?? defaultSessionModeForOs(osName);
 
   return {
     hostname,
@@ -268,6 +274,7 @@ function normalizePeerNode(
     configured: configuredHostnames.has(hostname),
     pending: pendingHostnames.has(hostname),
     tailscaleSsh,
+    suggestedSessionMode,
     ...(suggestedSshUser ? { suggestedSshUser } : {}),
     suggestedSshPort,
     ...(suggestedRoots ? { suggestedRoots } : {}),

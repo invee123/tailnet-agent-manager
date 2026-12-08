@@ -1,4 +1,5 @@
 import {
+  resolveDeviceSessionMode,
   type SessionStartRequest,
   validateRemotePath,
   validateSessionName,
@@ -15,7 +16,11 @@ export function registerSessionRoutes(router: HttpRouter): void {
       { device, op: 'sessions', action: 'list-sessions', target: '*' },
       () => ctx.transport.listSessions(device),
     );
-    sendJson(reqCtx.res, 200, { device: device.hostname, sessions });
+    sendJson(reqCtx.res, 200, {
+      device: device.hostname,
+      sessionMode: resolveDeviceSessionMode(device),
+      sessions,
+    });
   });
 
   router.add('POST', '/api/devices/:device/sessions', async (ctx, reqCtx) => {

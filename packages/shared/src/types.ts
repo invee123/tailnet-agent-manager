@@ -6,10 +6,21 @@ export const DEVICE_TRANSPORTS = ['ssh', 'local'] as const;
 
 export type DeviceTransport = (typeof DEVICE_TRANSPORTS)[number];
 
+export const DEVICE_SESSION_MODES = ['tmux', 'powershell'] as const;
+
+export type DeviceSessionMode = (typeof DEVICE_SESSION_MODES)[number];
+
+export function resolveDeviceSessionMode(
+  device: Pick<DeviceSummary, 'sessionMode'>,
+): DeviceSessionMode {
+  return device.sessionMode ?? 'tmux';
+}
+
 export interface DeviceSummary {
   hostname: string;
   displayName: string;
   transport: DeviceTransport;
+  sessionMode?: DeviceSessionMode;
   sshUser?: string;
   sshPort?: number;
   tags: string[];
@@ -122,6 +133,7 @@ export interface DeviceUpsertRequest {
   hostname: string;
   displayName?: string;
   transport?: DeviceTransport;
+  sessionMode?: DeviceSessionMode;
   sshUser?: string;
   sshPort?: number;
   tags?: string[];
@@ -141,6 +153,7 @@ export interface TailscalePeerInfo {
   configured: boolean;
   pending: boolean;
   tailscaleSsh?: boolean;
+  suggestedSessionMode?: DeviceSessionMode;
   suggestedSshUser?: string;
   suggestedSshPort?: number;
   suggestedRoots?: string[];
@@ -151,6 +164,7 @@ export interface DeviceRegistrationRequest {
   hostname?: string;
   displayName?: string;
   os?: string;
+  sessionMode?: DeviceSessionMode;
   sshUser: string;
   sshPort?: number;
   tags?: string[];
@@ -164,6 +178,7 @@ export interface PendingDeviceRegistration {
   hostname: string;
   displayName: string;
   os?: string;
+  sessionMode?: DeviceSessionMode;
   sshUser: string;
   sshPort: number;
   tags: string[];
@@ -179,6 +194,7 @@ export interface PendingDeviceRegistration {
 
 export interface ApproveRegistrationRequest {
   displayName?: string;
+  sessionMode?: DeviceSessionMode;
   sshUser?: string;
   sshPort?: number;
   tags?: string[];
@@ -195,6 +211,7 @@ export interface HubSshPublicKeyResponse {
 }
 
 export interface SshProbeRequest {
+  sessionMode?: DeviceSessionMode;
   sshUser?: string;
   sshPort?: number;
   allowedRoots?: string[];
@@ -210,6 +227,7 @@ export interface SshProbeResult {
   sshOk: boolean;
   sftpOk: boolean;
   tmuxOk?: boolean;
+  powershellOk?: boolean;
   checkedRoot?: string;
   resolvedRoot?: string;
   error?: string;
@@ -230,6 +248,8 @@ export interface PeerDiscoverResult {
   sftpOk: boolean;
   execOk: boolean;
   tmuxOk: boolean;
+  powershellOk?: boolean;
+  recommendedSessionMode?: DeviceSessionMode;
   sshUser?: string;
   sshPort: number;
   resolvedRoot?: string;

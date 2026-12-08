@@ -1,5 +1,6 @@
 import {
   type DeviceOp,
+  type DeviceSessionMode,
   type DeviceSummary,
   type PeerDiscoverResult,
   SecurityError,
@@ -11,6 +12,7 @@ import {
   buildSshUserCandidates,
   defaultOpsForOs,
   defaultRootsForOs,
+  defaultSessionModeForOs,
   lookupTailscalePeerMetadata,
   normalizeOsKey,
   safeHubOsUsername,
@@ -54,10 +56,14 @@ function buildSuccessHint(
   sftpOk: boolean,
   execOk: boolean,
   tmuxOk: boolean,
+  powershellOk: boolean,
   effectiveOs: string,
 ): string | undefined {
-  if (sftpOk && !execOk && normalizeOsKey(effectiveOs) === 'windows') {
-    return 'Connected via Windows OpenSSH SFTP; POSIX exec and tmux sessions were unchecked (use WSL SSH for POSIX shell/tmux).';
+  if (sftpOk && !execOk && powershellOk) {
+    return 'Connected via Windows OpenSSH (SFTP + PowerShell live terminal). Enroll WSL later for persistent tmux sessions and POSIX exec.';
+  }
+  if (sftpOk && !execOk && !powershellOk && normalizeOsKey(effectiveOs) === 'windows') {
+    return 'Connected via Windows OpenSSH SFTP; PowerShell probe failed and POSIX exec/tmux were unchecked (use WSL SSH for POSIX shell/tmux).';
   }
   if (execOk && !tmuxOk) {
     return 'SSH verified, but tmux was not found on the remote host so sessions was unchecked.';
@@ -165,6 +171,8 @@ export async function handlePeerDiscover(
       sftpOk: false,
       execOk: false,
       tmuxOk: false,
+      powershellOk: false,
+      recommendedSessionMode: defaultSessionModeForOs(effectiveOs),
       sshPort,
       recommendedRoots: [],
       recommendedOps: defaultOpsForOs(effectiveOs),
@@ -295,15 +303,36 @@ export async function handlePeerDiscover(
         }
       }
 
+      let powershellOk = false;
+      const looksLikeWindows =
+        normalizeOsKey(effectiveOs) === 'windows' ||
+        (resolvedRoot?.startsWith('/C:') ?? false) ||
+        /^\/[A-Za-z]:\//.test(resolvedRoot ?? '');
+      if (!tmuxOk && looksLikeWindows && ctx.transport.probePowerShell) {
+        try {
+          powershellOk = await ctx.transport.probePowerShell(verifiedDevice, {
+            connectTimeoutMs: probeTimeoutMs,
+          });
+        } catch {
+          powershellOk = false;
+        }
+      }
+
+      const recommendedSessionMode: DeviceSessionMode = tmuxOk
+        ? 'tmux'
+        : powershellOk
+          ? 'powershell'
+          : defaultSessionModeForOs(effectiveOs);
+
       const recommendedOps: DeviceOp[] = [];
       if (execOk) recommendedOps.push('exec');
       if (sftpOk) recommendedOps.push('files-read', 'files-write');
-      if (tmuxOk) recommendedOps.push('sessions');
+      if (tmuxOk || powershellOk) recommendedOps.push('sessions');
       if (recommendedOps.length === 0) {
         recommendedOps.push(...defaultOpsForOs(effectiveOs));
       }
 
-      const hint = buildSuccessHint(sftpOk, execOk, tmuxOk, effectiveOs);
+      const hint = buildSuccessHint(sftpOk, execOk, tmuxOk, powershellOk, effectiveOs);
       result = {
         ok: true,
         hostname,
@@ -313,6 +342,8 @@ export async function handlePeerDiscover(
         sftpOk,
         execOk,
         tmuxOk,
+        powershellOk,
+        recommendedSessionMode,
         sshUser: matchedUser,
         sshPort,
         ...(resolvedRoot ? { resolvedRoot } : {}),
@@ -339,6 +370,8 @@ export async function handlePeerDiscover(
         sftpOk: false,
         execOk: false,
         tmuxOk: false,
+        powershellOk: false,
+        recommendedSessionMode: defaultSessionModeForOs(effectiveOs),
         sshPort,
         recommendedRoots: triedUsers[0] ? defaultRootsForOs(effectiveOs, triedUsers[0]) : [],
         recommendedOps: defaultOpsForOs(effectiveOs),

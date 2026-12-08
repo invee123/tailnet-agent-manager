@@ -14,10 +14,10 @@
 - **Hub (`transport: local`)** runs `@tailnet-console/backend` bound to its Tailscale IP (`8420`; `127.0.0.1` only in `local-dev` + `mock`). Local config is immutable via HTTP API (edit `devices.yaml`).
 - **Managed Nodes (`transport: ssh`)** are keyed by MagicDNS `<node>.<tailnet>.ts.net` with non-empty `allowedRoots`. Auth order: `'none'` (Tailscale SSH) → `SSH_AUTH_SOCK` → `SSH_PRIVATE_KEY_PATH`.
 - **MCP Workflow (`@tailnet-console/mcp`):**
-  1. Call `list-devices` first to get exact MagicDNS hostnames, `transport`, `allowedOps` (`exec`, `files-read`, `files-write`, `sessions`), and `allowedRoots`.
+  1. Call `list-devices` first to get exact MagicDNS hostnames, `transport`, `sessionMode` (`tmux` vs `powershell`), `allowedOps` (`exec`, `files-read`, `files-write`, `sessions`), and `allowedRoots`.
   2. `run-command` (`exec`): `argv: string[]` only (never shell strings); 1 MiB output cap; backend caps `timeoutMs` at 120s, MCP HTTP aborts at 35s (use `tmux` for longer jobs).
   3. `list-files` / `read-file` / `write-file`: POSIX paths inside `allowedRoots` (read ≤10 MiB, write ≤25 MiB); prefer over `run-command` for file ops.
-  4. `start-session` + `attach-session` (`sessions`): Persistent `tmux` over WS (`waitMs` 50–10,000ms, `stripAnsi` default `true`); detaches without killing `tmux`.
+  4. `start-session` + `attach-session` (`sessions`): On `sessionMode: tmux` devices, creates persistent `tmux` sessions over WS (`waitMs` 50–10,000ms, `stripAnsi` default `true`) and detaches without killing `tmux`. On `sessionMode: powershell` devices, `start-session` returns `409 SESSION_MODE_EPHEMERAL` and `attach-session` streams a live ephemeral PowerShell shell (`persistent: false`).
   5. **Guardrails:** Treat `403` `allowedOps`/`allowedRoots` denials as hard policy boundaries. Never pass secrets in `argv` or paths. Inventory/enrollment mutations are HTTP-only from a non-self admin node (`403 SELF_APPROVAL_FORBIDDEN` on self-probe/self-approve).
 
 ### Backend Endpoint Map

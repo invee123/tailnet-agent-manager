@@ -130,7 +130,7 @@ export function createTailnetConsoleMcpServer(
       {
         title: 'List Tailnet Devices',
         description:
-          'List configured tailnet devices, transport modes, SSH users, tags, allowed ops, allowed roots, and optional allowedCommands.',
+          'List configured tailnet devices, transport modes, sessionMode (tmux vs powershell), SSH users, tags, allowed ops, allowed roots, and optional allowedCommands.',
         inputSchema: {},
         annotations: {
           readOnlyHint: true,
@@ -271,7 +271,8 @@ export function createTailnetConsoleMcpServer(
       'start-session',
       {
         title: 'Start tmux Session',
-        description: 'Create or ensure a detached tmux session on a tailnet device.',
+        description:
+          'Create or ensure a detached persistent tmux session on a tailnet device (for sessionMode "tmux" devices; not used on ephemeral "powershell" devices).',
         inputSchema: {
           device: z.string().min(1).describe('MagicDNS hostname of the target device'),
           name: z.string().min(1).describe('tmux session name [a-zA-Z0-9._-]'),
@@ -299,9 +300,9 @@ export function createTailnetConsoleMcpServer(
     server.registerTool(
       'attach-session',
       {
-        title: 'Attach tmux Session',
+        title: 'Attach Terminal Session',
         description:
-          'Attach to a tmux session via backend WebSocket, optionally send input, capture terminal output, and cleanly detach.',
+          'Attach to a device terminal session via backend WebSocket, optionally send input, capture terminal output, and disconnect. Detaches without killing tmux on "tmux" devices; "powershell" devices run a live ephemeral PowerShell shell that exits on disconnect.',
         inputSchema: {
           device: z.string().min(1).describe('MagicDNS hostname of the target device'),
           name: z.string().min(1).describe('tmux session name to attach/resume'),

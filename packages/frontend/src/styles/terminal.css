@@ -14,6 +14,14 @@
   background: var(--border);
 }
 
+.term-mode-badge {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  color: var(--accent);
+  border-color: rgba(88, 166, 255, 0.35);
+}
+
 /* --- Connection status pill ---------------------------------------------- */
 
 .term-status {

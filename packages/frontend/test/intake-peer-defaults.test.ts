@@ -10,18 +10,23 @@ import {
   buildPeerFormDefaults,
   defaultOpsForOs,
   defaultRootsForOs,
+  defaultSessionModeForOs,
   formatPeerDiscoverStatus,
 } from '../src/intake-peer-defaults.js';
 
 describe('intake-peer-defaults', () => {
-  it('derives OS-appropriate default roots and ops without placeholder usernames', () => {
+  it('derives OS-appropriate default roots, ops, and sessionMode without placeholder usernames', () => {
     assert.deepEqual(defaultRootsForOs('windows', 'alex'), ['/C:/Users/alex']);
     assert.deepEqual(defaultRootsForOs('macOS', 'alexcarter'), ['/Users/alexcarter']);
     assert.deepEqual(defaultRootsForOs('linux', 'ops'), ['/home/ops']);
 
-    assert.deepEqual(defaultOpsForOs('windows'), ['files-read', 'files-write']);
+    assert.deepEqual(defaultOpsForOs('windows'), ['files-read', 'files-write', 'sessions']);
     assert.deepEqual(defaultOpsForOs('linux'), ['exec', 'files-read', 'files-write', 'sessions']);
     assert.deepEqual(defaultOpsForOs('macOS'), ['exec', 'files-read', 'files-write', 'sessions']);
+
+    assert.equal(defaultSessionModeForOs('windows'), 'powershell');
+    assert.equal(defaultSessionModeForOs('linux'), 'tmux');
+    assert.equal(defaultSessionModeForOs('macOS'), 'tmux');
   });
 
   it('pre-fills every form field for Windows, macOS, and Linux peers without "youruser"', () => {
@@ -36,20 +41,22 @@ describe('intake-peer-defaults', () => {
       configured: false,
       pending: false,
       tailscaleSsh: false,
+      suggestedSessionMode: 'powershell',
       suggestedSshUser: 'alex',
       suggestedSshPort: 22,
       suggestedRoots: ['/C:/Users/alex'],
-      suggestedOps: ['files-read', 'files-write'],
+      suggestedOps: ['files-read', 'files-write', 'sessions'],
     };
 
     const winDefaults = buildPeerFormDefaults(winPeer, undefined, []);
     assert.deepEqual(winDefaults, {
       hostname: 'win-pc.tailnet-test.ts.net',
       displayName: 'WinPC',
+      sessionMode: 'powershell',
       sshUser: 'alex',
       sshPort: 22,
       tags: ['windows', 'tag:gpu'],
-      allowedOps: ['files-read', 'files-write'],
+      allowedOps: ['files-read', 'files-write', 'sessions'],
       allowedRoots: ['/C:/Users/alex'],
       rootsAutoSynced: true,
     });
@@ -130,6 +137,7 @@ describe('intake-peer-defaults', () => {
     assert.deepEqual(defaults, {
       hostname: 'devbox.tailnet.ts.net',
       displayName: 'Dev Workstation',
+      sessionMode: 'tmux',
       sshUser: 'alice',
       sshPort: 2222,
       tags: ['linux', 'docker'],
@@ -217,16 +225,36 @@ describe('intake-peer-defaults', () => {
     assert.match(okFmt.text, /tmux OK/);
     assert.match(okFmt.text, /42ms/);
 
+    const winPowerShellOk: PeerDiscoverResult = {
+      ...fullOk,
+      hostname: 'win-ps.tailnet.ts.net',
+      os: 'windows',
+      execOk: false,
+      tmuxOk: false,
+      powershellOk: true,
+      recommendedSessionMode: 'powershell',
+      resolvedRoot: '/C:/Users/alex',
+      recommendedRoots: ['/C:/Users/alex'],
+      recommendedOps: ['files-read', 'files-write', 'sessions'],
+      hint: 'Connected via Windows OpenSSH (SFTP + PowerShell live terminal). Enroll WSL later for persistent tmux sessions and POSIX exec.',
+    };
+    const psOkFmt = formatPeerDiscoverStatus(winPowerShellOk);
+    assert.equal(psOkFmt.tone, 'ok');
+    assert.match(psOkFmt.text, /PowerShell OK/);
+    assert.match(psOkFmt.text, /Windows OpenSSH/);
+
     const winPartial: PeerDiscoverResult = {
       ...fullOk,
       hostname: 'win.tailnet.ts.net',
       os: 'windows',
       execOk: false,
       tmuxOk: false,
+      powershellOk: false,
+      recommendedSessionMode: 'powershell',
       resolvedRoot: '/C:/Users/alex',
       recommendedRoots: ['/C:/Users/alex'],
       recommendedOps: ['files-read', 'files-write'],
-      hint: 'Connected via Windows OpenSSH SFTP; POSIX exec and tmux sessions were unchecked.',
+      hint: 'Connected via Windows OpenSSH SFTP; PowerShell probe failed and POSIX exec/tmux were unchecked (use WSL SSH for POSIX shell/tmux).',
     };
     const warnFmt = formatPeerDiscoverStatus(winPartial);
     assert.equal(warnFmt.tone, 'warn');

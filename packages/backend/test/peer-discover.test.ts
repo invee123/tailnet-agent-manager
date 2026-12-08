@@ -78,6 +78,7 @@ class StubSshTransport implements SshTransport {
       resolveHomeDir: (device: DeviceSummary) => Promise<string>;
       exec?: (device: DeviceSummary, argv: string[]) => Promise<ExecResult>;
       listSessions?: (device: DeviceSummary) => Promise<TmuxSessionInfo[]>;
+      probePowerShell?: (device: DeviceSummary) => Promise<boolean>;
     },
   ) {}
 
@@ -123,6 +124,13 @@ class StubSshTransport implements SshTransport {
       return this.handlers.listSessions(device);
     }
     return [];
+  }
+
+  async probePowerShell(device: DeviceSummary): Promise<boolean> {
+    if (this.handlers.probePowerShell) {
+      return this.handlers.probePowerShell(device);
+    }
+    return false;
   }
 
   async startSession(): Promise<void> {}
@@ -299,6 +307,14 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
                 Addrs: ['192.168.1.77:41641'],
                 PeerAPIURL: ['http://100.64.0.77:12345'],
               },
+              'nodekey:win-sftp': {
+                HostName: 'WinSftp',
+                DNSName: 'win-sftp.tailnet-test.ts.net.',
+                OS: 'windows',
+                UserID: 501,
+                TailscaleIPs: ['100.64.0.79'],
+                Online: true,
+              },
               'nodekey:timeout': {
                 HostName: 'win-asleep',
                 DNSName: 'win-asleep.tailnet-test.ts.net.',
@@ -354,7 +370,7 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
             504,
           );
         }
-        if (device.hostname === 'win-pc.tailnet-test.ts.net') {
+        if (device.hostname === 'win-pc.tailnet-test.ts.net' || device.hostname === 'win-sftp.tailnet-test.ts.net') {
           if (device.sshUser !== 'alex') {
             throw new SecurityError('SSH_AUTH_FAILED', 'Auth failed', 502);
           }
@@ -369,7 +385,7 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
         throw new SecurityError('SSH_UNREACHABLE', 'Unknown host', 502);
       },
       async exec(device, argv) {
-        if (device.hostname === 'win-pc.tailnet-test.ts.net') {
+        if (device.hostname === 'win-pc.tailnet-test.ts.net' || device.hostname === 'win-sftp.tailnet-test.ts.net') {
           return {
             device: device.hostname,
             argv,
@@ -394,6 +410,9 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
       },
       async listSessions() {
         return [{ name: 'main', windows: 1, attached: false, createdAt: '2026-01-01T00:00:00.000Z' }];
+      },
+      async probePowerShell(device) {
+        return device.hostname === 'win-pc.tailnet-test.ts.net';
       },
     });
 
@@ -450,7 +469,8 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
 
       assert.equal(winPeer.tailscaleSsh, false);
       assert.equal(winPeer.suggestedSshPort, 22);
-      assert.deepEqual(winPeer.suggestedOps, ['files-read', 'files-write']);
+      assert.equal(winPeer.suggestedSessionMode, 'powershell');
+      assert.deepEqual(winPeer.suggestedOps, ['files-read', 'files-write', 'sessions']);
 
       // 2. Self-probe is rejected with 403 SELF_APPROVAL_FORBIDDEN
       const selfDiscover = await dispatchThroughHttpServer(server.httpServer, {
@@ -479,13 +499,15 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
       assert.equal(linuxResult.sftpOk, true);
       assert.equal(linuxResult.execOk, true);
       assert.equal(linuxResult.tmuxOk, true);
+      assert.equal(linuxResult.powershellOk, false);
+      assert.equal(linuxResult.recommendedSessionMode, 'tmux');
       assert.equal(linuxResult.sshUser, 'alex');
       assert.equal(linuxResult.resolvedRoot, '/var/home/alice');
       assert.deepEqual(linuxResult.recommendedRoots, ['/var/home/alice']);
       assert.deepEqual(linuxResult.recommendedOps, ['exec', 'files-read', 'files-write', 'sessions']);
       assert.ok((linuxResult.triedUsers as string[]).length >= 2);
 
-      // 4. Native Windows SFTP-only peer returns Windows SFTP root & file-only ops
+      // 4. Native Windows OpenSSH peer with PowerShell recommends powershell sessionMode + sessions
       transport.attempts.length = 0;
       const winDiscover = await dispatchThroughHttpServer(server.httpServer, {
         method: 'POST',
@@ -501,11 +523,29 @@ describe('peer discovery enrichment and live SSH auto-discovery', () => {
       assert.equal(winResult.sftpOk, true);
       assert.equal(winResult.execOk, false);
       assert.equal(winResult.tmuxOk, false);
+      assert.equal(winResult.powershellOk, true);
+      assert.equal(winResult.recommendedSessionMode, 'powershell');
       assert.equal(winResult.sshUser, 'alex');
       assert.equal(winResult.resolvedRoot, '/C:/Users/alex');
       assert.deepEqual(winResult.recommendedRoots, ['/C:/Users/alex']);
-      assert.deepEqual(winResult.recommendedOps, ['files-read', 'files-write']);
-      assert.match(String(winResult.hint ?? ''), /Windows OpenSSH SFTP/);
+      assert.deepEqual(winResult.recommendedOps, ['files-read', 'files-write', 'sessions']);
+      assert.match(String(winResult.hint ?? ''), /PowerShell live terminal/);
+
+      // 4b. Native Windows peer where PowerShell probe fails falls back to SFTP-only ops
+      const winSftpOnlyDiscover = await dispatchThroughHttpServer(server.httpServer, {
+        method: 'POST',
+        url: '/api/tailscale/peers/win-sftp.tailnet-test.ts.net/discover',
+        remoteAddress: '100.64.0.1',
+        remotePort: 51006,
+        body: {},
+      });
+      assert.equal(winSftpOnlyDiscover.statusCode, 200);
+      const winSftpOnly = winSftpOnlyDiscover.json.result as Record<string, unknown>;
+      assert.equal(winSftpOnly.ok, true);
+      assert.equal(winSftpOnly.sftpOk, true);
+      assert.equal(winSftpOnly.powershellOk, false);
+      assert.deepEqual(winSftpOnly.recommendedOps, ['files-read', 'files-write']);
+      assert.match(String(winSftpOnly.hint ?? ''), /Windows OpenSSH SFTP/);
 
       // 5. Timeout fast-fails on first attempt and gives actionable Windows firewall/OpenSSH hint
       transport.attempts.length = 0;

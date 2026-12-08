@@ -1,6 +1,6 @@
 # tailnet-console (`tailnet-agent-manager`)
 
-A Tailscale-native control plane for the machine that runs your local model. That machine is the **hub**: it can be macOS, Linux, or Windows, as long as it runs Node.js and Tailscale. The hub manages itself locally (`transport: local`), fans out over Tailscale SSH / OpenSSH + SFTP (`transport: ssh`) to other tailnet devices, exposes resumable `tmux` terminal sessions where the host has a POSIX `tmux`, and serves an MCP stdio server that talks only to the hub's HTTP/WebSocket API.
+A Tailscale-native control plane for the machine that runs your local model. That machine is the **hub**: it can be macOS, Linux, or Windows, as long as it runs Node.js and Tailscale. The hub manages itself locally (`transport: local`), fans out over Tailscale SSH / OpenSSH + SFTP (`transport: ssh`) to other tailnet devices, exposes resumable `tmux` terminal sessions on POSIX hosts (or live PowerShell terminals on native Windows OpenSSH), and serves an MCP stdio server that talks only to the hub's HTTP/WebSocket API.
 
 ## Architecture
 
@@ -129,13 +129,17 @@ The scheduled task starts at logon for the current user and runs [deploy/windows
 ## Managed devices
 
 - **Linux (`transport: ssh`):** Tailscale SSH or OpenSSH + SFTP + `tmux` for `exec`, files, and sessions.
-- **Windows (`transport: ssh`):** OpenSSH Server or WSL SSH. SFTP roots use `/C:/Users/...` (backslashes are rejected on the wire). `exec` and `sessions` need a POSIX shell; omit both for native `cmd.exe` OpenSSH.
+- **Windows (`transport: ssh`):** Two tiers. **Tier 1 (default):** native Windows OpenSSH Server with SFTP (`files-read` / `files-write`) plus a live ephemeral PowerShell terminal (`sessions` with `sessionMode: powershell`). **Tier 2 (optional):** WSL2 enrolled as its own node for POSIX `exec` and persistent resumable `tmux` sessions (`sessionMode: tmux`). SFTP roots use `/C:/Users/...` (backslashes are rejected on the wire). See [Windows managed node setup](#windows-managed-node-setup) below.
 - **Remote macOS (`transport: ssh`):** Remote Login or Tailscale SSH. Enable "Allow full disk access for remote users" for `Documents` / `Desktop` / `Downloads`, and `brew install tmux` for sessions.
 - **SSH auth order:** Tailscale SSH (`none`), then `SSH_AUTH_SOCK`, then `SSH_PRIVATE_KEY_PATH` if set.
 
 ### Windows managed node setup
 
-Tailscale SSH does not run as an SSH server on Windows. To manage a Windows PC over SFTP (`files-read` / `files-write`), run the **Setup OpenSSH + authorize hub key on Windows** snippet shown in the hub UI (**Connections → Hub SSH Public Key**) in an **Administrator PowerShell** on the Windows machine, or run:
+Windows managed nodes work in two tiers. Tier 1 needs nothing beyond Windows' own OpenSSH Server; Tier 2 adds WSL2 when you want POSIX `exec` and persistent sessions.
+
+#### Tier 1 (default) — Native Windows OpenSSH + PowerShell
+
+Tailscale SSH does not run as an SSH server on Windows. To manage a Windows PC over SFTP (`files-read` / `files-write`) and get a **live PowerShell terminal** (`sessions` with `sessionMode: powershell`), run the **Setup OpenSSH + authorize hub key on Windows** snippet shown in the hub UI (**Connections → Hub SSH Public Key**) in an **Administrator PowerShell** on the Windows machine, or run:
 
 ```powershell
 Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
@@ -154,9 +158,28 @@ icacls.exe "$adminKeys" /inheritance:r /grant "Administrators:F" /grant "SYSTEM:
 Restart-Service sshd
 ```
 
+With `sessionMode: powershell`, `sessions` opens a live terminal over an SSH PTY running the backend's hardcoded `powershell.exe -NoLogo` command. It is ephemeral: closing the browser tab or disconnecting ends the PowerShell process. SFTP file access works the same way. Keep `exec` unchecked for this tier — `run-command` needs a POSIX shell (Tier 2).
+
 - **Firewall profile (`-Profile Any`):** Windows commonly classifies the Tailscale adapter as a `Public` network, so a `Private`-only firewall rule still causes port 22 timeouts.
 - **Hub host-key checking:** Set `SSH_HOST_KEY_CHECKING=disabled-tailscale` on the hub for OpenSSH-only targets (such as Windows OpenSSH Server) that do not publish Tailscale `sshHostKeys`.
-- **`exec` and `tmux` sessions:** Native `cmd.exe` OpenSSH supports SFTP only; for `exec` and `tmux` sessions, enroll Tailscale/OpenSSH inside **WSL** as its own node.
+
+#### Tier 2 (optional) — WSL2 + Tailscale + `tmux`
+
+Enroll the Linux side of the same machine as its own SSH node to get persistent resumable `tmux` sessions (`sessionMode: tmux`), POSIX `exec` (`run-command`), and detached MCP `start-session` / `attach-session` that survive disconnects:
+
+1. Install WSL2 with Ubuntu: `wsl --install -d Ubuntu`.
+2. Enable systemd so services survive inside WSL: add the following to `/etc/wsl.conf` inside the distro, then restart WSL (`wsl --shutdown` from Windows):
+
+   ```ini
+   [boot]
+   systemd=true
+   ```
+
+3. Install `tmux` (`sudo apt install tmux`) and the Linux Tailscale client, then join the tailnet with Tailscale SSH enabled: `sudo tailscale up --ssh`.
+4. Keep WSL2 in the **default NAT networking mode**. Do not enable `networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`: mirrored mode conflicts with the host Tailscale adapter and breaks peer addressing.
+5. Add a logon **Scheduled Task** (Task Scheduler → at logon → `wsl.exe -d Ubuntu -- bash -lc "tailscale status >/dev/null 2>&1; sleep infinity"`) so WSL stays awake and Tailscale + tmux sessions survive after reboots without manually opening a WSL terminal.
+
+Then enroll `windows-desktop-wsl.tailnet-name.ts.net` in the hub (via the hub UI or `devices.yaml`) with `sessionMode: tmux`, `allowedOps: [exec, files-read, files-write, sessions]`, and `allowedRoots` inside `/home/youruser`. See `config/devices.yaml.example` for both tiers as commented examples.
 
 ## Adding and enrolling remote devices
 
@@ -186,7 +209,7 @@ Leave `TAILNET_CONSOLE_HOST` blank to discover the tailnet IP from LocalAPI stat
 
 ## Browser UI
 
-The hub serves a device picker, an `@xterm/xterm` terminal with per-device last-`tmux` reconnect memory, a file browser (list, UTF-8 edit, download, upload up to 25 MiB), and the Connections modal. `manifest.webmanifest` and `/sw.js` are included for an installable shell in a secure context. Direct `http://<hub-tailnet-ip>:8420` works over Tailscale without service-worker caching.
+The hub serves a device picker, an `@xterm/xterm` terminal (with per-device last-`tmux` reconnect memory on POSIX/WSL targets and live PowerShell terminals on native Windows OpenSSH targets), a file browser (list, UTF-8 edit, download, upload up to 25 MiB), and the Connections modal. `manifest.webmanifest` and `/sw.js` are included for an installable shell in a secure context. Direct `http://<hub-tailnet-ip>:8420` works over Tailscale without service-worker caching.
 
 ## MCP server
 
@@ -194,13 +217,13 @@ The hub serves a device picker, an `@xterm/xterm` terminal with per-device last-
 
 | Tool | Required `allowedOps` | Purpose |
 | --- | --- | --- |
-| `list-devices` | *(inventory)* | Discover MagicDNS hostnames, `transport`, `allowedOps`, and `allowedRoots`. Call this first. |
+| `list-devices` | *(inventory)* | Discover MagicDNS hostnames, `transport`, `sessionMode` (`tmux` vs `powershell`), `allowedOps`, and `allowedRoots`. Call this first. |
 | `run-command` | `exec` | `argv: string[]` only. 1 MiB output cap. MCP aborts the HTTP call at 35s. |
 | `list-files` | `files-read` | List a path inside `allowedRoots`. |
 | `read-file` | `files-read` | UTF-8 or base64, up to 10 MiB. |
 | `write-file` | `files-write` | UTF-8 or base64, up to 25 MiB. |
-| `start-session` | `sessions` | Idempotent detached `tmux` session. POSIX hubs and POSIX SSH targets. |
-| `attach-session` | `sessions` | Optional `input`, capture for `waitMs` (50–10,000ms), detach without killing `tmux`, return `webUrl` and `wsUrl`. |
+| `start-session` | `sessions` | Idempotent detached `tmux` session on `sessionMode: tmux` devices (POSIX hubs and POSIX SSH targets). Rejects with `409 SESSION_MODE_EPHEMERAL` on `sessionMode: powershell` (Windows) devices. |
+| `attach-session` | `sessions` | Optional `input`, capture for `waitMs` (50–10,000ms), return `webUrl` and `wsUrl`. On `sessionMode: tmux` devices it detaches without killing `tmux`; on `sessionMode: powershell` devices (`persistent: false`) it streams a live ephemeral PowerShell terminal that exits on disconnect. |
 
 ```json
 {

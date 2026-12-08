@@ -3,6 +3,7 @@ import {
   type DeviceSummary,
   type ExecResult,
   type FileEntry,
+  resolveDeviceSessionMode,
   SecurityError,
   type TmuxSessionInfo,
   validateArgv,
@@ -197,13 +198,30 @@ export class MockSshTransport implements SshTransport {
     return `/home/${user}`;
   }
 
+  async probePowerShell(device: DeviceSummary): Promise<boolean> {
+    return (
+      resolveDeviceSessionMode(device) === 'powershell' ||
+      device.tags.some((t) => t.toLowerCase().includes('win'))
+    );
+  }
+
   async listSessions(device: DeviceSummary): Promise<TmuxSessionInfo[]> {
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      return [];
+    }
     const state = this.getHostState(device);
     return Array.from(state.sessions.values());
   }
 
   async startSession(device: DeviceSummary, sessionName: string): Promise<void> {
     const valid = validateSessionName(sessionName);
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      throw new SecurityError(
+        'SESSION_MODE_EPHEMERAL',
+        `Device "${device.hostname}" uses ephemeral PowerShell sessions (live WebSocket terminal only; detached tmux sessions are not available). Enroll WSL for persistent tmux sessions.`,
+        409,
+      );
+    }
     const state = this.getHostState(device);
     if (!state.sessions.has(valid)) {
       state.sessions.set(valid, {
@@ -217,6 +235,13 @@ export class MockSshTransport implements SshTransport {
 
   async killSession(device: DeviceSummary, sessionName: string): Promise<void> {
     const valid = validateSessionName(sessionName);
+    if (resolveDeviceSessionMode(device) === 'powershell') {
+      throw new SecurityError(
+        'SESSION_MODE_EPHEMERAL',
+        `Device "${device.hostname}" uses ephemeral PowerShell sessions (live WebSocket terminal only; detached tmux sessions are not available). Enroll WSL for persistent tmux sessions.`,
+        409,
+      );
+    }
     this.getHostState(device).sessions.delete(valid);
   }
 
@@ -227,16 +252,23 @@ export class MockSshTransport implements SshTransport {
     rows: number,
   ): Promise<PtyChannel> {
     const valid = validateSessionName(sessionName);
-    await this.startSession(device, valid);
+    const isPowerShell = resolveDeviceSessionMode(device) === 'powershell';
     const state = this.getHostState(device);
-    const info = state.sessions.get(valid)!;
-    info.attached = true;
+    let info: TmuxSessionInfo | undefined;
+    if (!isPowerShell) {
+      await this.startSession(device, valid);
+      info = state.sessions.get(valid)!;
+      info.attached = true;
+    }
 
     const dataListeners: Array<(chunk: string) => void> = [];
     const exitListeners: Array<(code: number | null, signal: string | null) => void> = [];
     const errorListeners: Array<(err: Error) => void> = [];
     let closed = false;
     let lineBuffer = '';
+    const prompt = isPowerShell
+      ? `PS C:\\Users\\${device.sshUser ?? 'user'}> `
+      : `${device.sshUser ?? 'local'}@${device.hostname}:~$ `;
 
     const emitData = (chunk: string) => {
       for (const cb of dataListeners) cb(chunk);
@@ -244,9 +276,15 @@ export class MockSshTransport implements SshTransport {
 
     const banner = setTimeout(() => {
       if (!closed) {
-        emitData(
-          `\r\n[mock-tmux] attached to "${valid}" on ${device.hostname} (${cols}x${rows})\r\n${device.sshUser ?? 'local'}@${device.hostname}:~$ `,
-        );
+        if (isPowerShell) {
+          emitData(
+            `\r\n[mock-powershell] connected on ${device.hostname} (${cols}x${rows})\r\n${prompt}`,
+          );
+        } else {
+          emitData(
+            `\r\n[mock-tmux] attached to "${valid}" on ${device.hostname} (${cols}x${rows})\r\n${prompt}`,
+          );
+        }
       }
     }, 10);
 
@@ -258,14 +296,18 @@ export class MockSshTransport implements SshTransport {
             const cmd = lineBuffer.trim();
             lineBuffer = '';
             if (cmd === 'exit') {
-              emitData('\r\n[mock-tmux] detached\r\n');
+              emitData(
+                isPowerShell ? '\r\n[mock-powershell] exited\r\n' : '\r\n[mock-tmux] detached\r\n',
+              );
               closed = true;
-              info.attached = false;
+              if (info) info.attached = false;
               for (const cb of exitListeners) cb(0, null);
               return;
             }
-            const response = cmd ? `\r\n[mock-pty] ran: ${cmd}\r\n` : '\r\n';
-            emitData(`${response}${device.sshUser ?? 'local'}@${device.hostname}:~$ `);
+            const response = cmd
+              ? `\r\n${isPowerShell ? '[mock-powershell]' : '[mock-pty]'} ran: ${cmd}\r\n`
+              : '\r\n';
+            emitData(`${response}${prompt}`);
           } else if (ch === '\u007f') {
             if (lineBuffer.length > 0) {
               lineBuffer = lineBuffer.slice(0, -1);
@@ -279,14 +321,16 @@ export class MockSshTransport implements SshTransport {
       },
       resize(nextCols: number, nextRows: number) {
         if (!closed) {
-          emitData(`\r\n[mock-tmux] resized ${nextCols}x${nextRows}\r\n`);
+          emitData(
+            `\r\n${isPowerShell ? '[mock-powershell]' : '[mock-tmux]'} resized ${nextCols}x${nextRows}\r\n`,
+          );
         }
       },
       close() {
         if (closed) return;
         closed = true;
         clearTimeout(banner);
-        info.attached = false;
+        if (info) info.attached = false;
         for (const cb of exitListeners) cb(0, null);
       },
       onData(cb) {

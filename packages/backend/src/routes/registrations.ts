@@ -11,6 +11,7 @@ import {
   parseValidatedOps,
   parseValidatedPort,
   parseValidatedRoots,
+  parseValidatedSessionMode,
   parseValidatedTags,
   validateRemoteDeviceInput,
 } from '../config/devices.js';
@@ -168,6 +169,11 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
           32,
           'INVALID_REGISTRATION_INPUT',
         );
+        const sessionMode = parseValidatedSessionMode(
+          body.sessionMode,
+          'sessionMode',
+          'INVALID_REGISTRATION_INPUT',
+        );
         const tags = parseValidatedTags(body.tags, 'tags');
         const suggestedRoots =
           body.suggestedRoots === undefined
@@ -199,6 +205,7 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
           hostname,
           displayName,
           ...(os !== undefined ? { os } : {}),
+          ...(sessionMode !== undefined ? { sessionMode } : {}),
           sshUser,
           sshPort,
           tags,
@@ -252,9 +259,11 @@ export function registerRegistrationRoutes(router: HttpRouter): void {
           );
         }
 
+        const resolvedSessionMode = body.sessionMode ?? pending.sessionMode;
         const merged = {
           displayName: body.displayName ?? pending.displayName,
           transport: 'ssh',
+          ...(resolvedSessionMode !== undefined ? { sessionMode: resolvedSessionMode } : {}),
           sshUser: body.sshUser ?? pending.sshUser,
           sshPort: body.sshPort ?? pending.sshPort,
           tags: body.tags ?? pending.tags,

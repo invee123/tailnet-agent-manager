@@ -2,8 +2,10 @@ import fs from 'node:fs/promises';
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml';
 import {
   ALL_DEVICE_OPS,
+  DEVICE_SESSION_MODES,
   DEVICE_TRANSPORTS,
   type DeviceOp,
+  type DeviceSessionMode,
   type DeviceSummary,
   type DeviceTransport,
   SecurityError,
@@ -141,6 +143,19 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
         ? parseValidatedCommands(rawEntry.allowedCommands, `devices.${hostname}.allowedCommands`)
         : undefined;
 
+    let sessionMode: DeviceSessionMode | undefined;
+    try {
+      sessionMode = parseValidatedSessionMode(
+        rawEntry.sessionMode,
+        `devices.${hostname}.sessionMode`,
+      );
+    } catch (err) {
+      throw new Error(err instanceof Error ? err.message : String(err));
+    }
+    if (transport === 'local' && sessionMode === 'powershell') {
+      throw new Error(`Device "${hostname}" cannot use sessionMode "powershell" with transport "local"`);
+    }
+
     const displayName =
       typeof rawEntry.displayName === 'string' && rawEntry.displayName.trim()
         ? rawEntry.displayName.trim()
@@ -150,6 +165,7 @@ export function parseDevicesInventoryYaml(yamlText: string): DevicesInventory {
       hostname,
       displayName,
       transport,
+      ...(sessionMode !== undefined ? { sessionMode } : {}),
       tags: asStringArray(rawEntry.tags, `devices.${hostname}.tags`),
       allowedOps,
       allowedRoots,
@@ -178,6 +194,9 @@ export function serializeDevicesInventoryYaml(inventory: DevicesInventory): stri
       displayName: device.displayName,
       transport: device.transport,
     };
+    if (device.sessionMode !== undefined) {
+      entry.sessionMode = device.sessionMode;
+    }
     if (device.sshUser !== undefined) {
       entry.sshUser = device.sshUser;
     }
@@ -207,6 +226,27 @@ export function serializeDevicesInventoryYaml(inventory: DevicesInventory): stri
     auth: authObj,
     devices: devicesRecord,
   });
+}
+
+export function parseValidatedSessionMode(
+  rawValue: unknown,
+  fieldName = 'sessionMode',
+  errorCode = 'INVALID_DEVICE_INPUT',
+): DeviceSessionMode | undefined {
+  if (rawValue === undefined) return undefined;
+  if (typeof rawValue !== 'string') {
+    throw new SecurityError(errorCode, `${fieldName} must be a string`, 400);
+  }
+  const trimmed = rawValue.trim();
+  if (!trimmed) return undefined;
+  if (!(DEVICE_SESSION_MODES as readonly string[]).includes(trimmed)) {
+    throw new SecurityError(
+      errorCode,
+      `Invalid ${fieldName} "${trimmed}" (expected one of: ${DEVICE_SESSION_MODES.join(', ')})`,
+      400,
+    );
+  }
+  return trimmed as DeviceSessionMode;
 }
 
 export function parseValidatedOps(
@@ -377,12 +417,14 @@ export function validateRemoteDeviceInput(
     );
   }
   const allowedCommands = parseValidatedCommands(raw.allowedCommands, 'allowedCommands');
+  const sessionMode = parseValidatedSessionMode(raw.sessionMode, 'sessionMode');
   const tags = parseValidatedTags(raw.tags, 'tags');
 
   return {
     hostname,
     displayName,
     transport: 'ssh',
+    ...(sessionMode !== undefined ? { sessionMode } : {}),
     sshUser,
     sshPort,
     tags,

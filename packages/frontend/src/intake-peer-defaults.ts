@@ -1,5 +1,6 @@
 import type {
   DeviceOp,
+  DeviceSessionMode,
   DeviceSummary,
   PeerDiscoverResult,
   PendingDeviceRegistration,
@@ -9,6 +10,7 @@ import type {
 export interface PeerFormDefaults {
   hostname: string;
   displayName: string;
+  sessionMode: DeviceSessionMode;
   sshUser: string;
   sshPort: number;
   tags: string[];
@@ -35,9 +37,13 @@ export function defaultRootsForOs(osName: string, sshUser: string): string[] {
   return [`/home/${user}`];
 }
 
+export function defaultSessionModeForOs(osName: string): DeviceSessionMode {
+  return osKey(osName) === 'windows' ? 'powershell' : 'tmux';
+}
+
 export function defaultOpsForOs(osName: string): DeviceOp[] {
   if (osKey(osName) === 'windows') {
-    return ['files-read', 'files-write'];
+    return ['files-read', 'files-write', 'sessions'];
   }
   return ['exec', 'files-read', 'files-write', 'sessions'];
 }
@@ -86,6 +92,8 @@ export function buildPeerFormDefaults(
       : peer.suggestedOps && peer.suggestedOps.length > 0
         ? [...peer.suggestedOps]
         : defaultOpsForOs(peer.os);
+  const sessionMode =
+    pending?.sessionMode ?? peer.suggestedSessionMode ?? defaultSessionModeForOs(peer.os);
 
   const hasPendingRoots = Boolean(pending && pending.suggestedRoots.length > 0);
   const allowedRoots = hasPendingRoots
@@ -99,6 +107,7 @@ export function buildPeerFormDefaults(
   return {
     hostname: peer.hostname,
     displayName,
+    sessionMode,
     sshUser,
     sshPort,
     tags,
@@ -130,10 +139,15 @@ export function formatPeerDiscoverStatus(result: PeerDiscoverResult): {
   }
   if (result.tmuxOk) {
     parts.push('tmux OK');
+  } else if (result.powershellOk) {
+    parts.push('PowerShell OK');
   }
   parts.push(`${result.latencyMs}ms`);
 
   const summary = parts.join(' • ');
+  if (result.sftpOk && result.powershellOk && !result.tmuxOk) {
+    return { text: result.hint ? `${summary} — ${result.hint}` : summary, tone: 'ok' };
+  }
   if (result.hint) {
     return { text: `${summary} — ${result.hint}`, tone: 'warn' };
   }
