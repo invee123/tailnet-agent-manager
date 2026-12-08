@@ -72,6 +72,12 @@ export class DevicePicker {
     private readonly onUpdateSelected?: (device: DeviceSummary) => void,
   ) {}
 
+  setSelectedHostname(hostname: string | null): void {
+    if (this.selectedHostname === hostname) return;
+    this.selectedHostname = hostname;
+    this.render();
+  }
+
   setDevices(devices: DeviceSummary[]): void {
     const hadSelection = this.selectedHostname !== null;
     this.devices = devices;

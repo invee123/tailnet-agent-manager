@@ -17,6 +17,7 @@ import {
   RECONNECT_LAST_OPTION_VALUE,
   resolveAutoReconnectSession,
 } from './last-session-store.js';
+import { applyStickyCtrl, TerminalKeybar } from './terminal-keys.js';
 import {
   formatLiveStatus,
   getTerminalToolbarState,
@@ -83,6 +84,9 @@ export class TerminalView {
   private readonly statusText: HTMLSpanElement;
   private readonly termContainer: HTMLDivElement;
   private readonly termEmpty: HTMLDivElement;
+  private readonly toolbar: HTMLDivElement;
+  private readonly mobileControlsBtn: HTMLButtonElement;
+  private readonly keybar: TerminalKeybar;
 
   constructor(
     container: HTMLElement,
@@ -91,7 +95,7 @@ export class TerminalView {
     private readonly onClearError?: () => void,
   ) {
     this.sessionSelect = el('select', {
-      className: 'select',
+      className: 'select term-session-ctl',
       attrs: { 'aria-label': 'tmux session' },
       on: {
         change: () => {
@@ -107,6 +111,7 @@ export class TerminalView {
       },
     });
     this.sessionInput = makeInput('tmux session name', {
+      className: 'input term-session-ctl',
       value: 'main',
       attrs: { 'aria-label': 'tmux session name' },
     });
@@ -118,7 +123,7 @@ export class TerminalView {
     });
     this.reconnectLastBtn = el('button', {
       type: 'button',
-      className: 'btn',
+      className: 'btn term-session-ctl',
       text: 'Reconnect Last',
       disabled: true,
       on: { click: () => this.reconnectLastSession() },
@@ -132,13 +137,13 @@ export class TerminalView {
     });
     this.killBtn = el('button', {
       type: 'button',
-      className: 'btn danger',
+      className: 'btn danger term-session-ctl',
       text: 'Kill Session',
       on: { click: () => void this.killCurrentSession() },
     });
     this.refreshBtn = el('button', {
       type: 'button',
-      className: 'btn',
+      className: 'btn term-session-ctl',
       text: 'Refresh Sessions',
       on: { click: () => void this.refreshSessions() },
     });
@@ -152,10 +157,20 @@ export class TerminalView {
       this.statusText,
     );
 
-    this.toolbarSep = el('span', { className: 'term-toolbar-sep', attrs: { 'aria-hidden': 'true' } });
+    this.toolbarSep = el('span', {
+      className: 'term-toolbar-sep term-session-ctl',
+      attrs: { 'aria-hidden': 'true' },
+    });
     this.modeBadge = el('span', { className: 'badge term-mode-badge hidden' });
 
-    const toolbar = el(
+    this.mobileControlsBtn = el('button', {
+      type: 'button',
+      className: 'btn term-mobile-controls-btn hidden',
+      text: 'Sessions',
+      attrs: { 'aria-expanded': 'false', 'aria-label': 'Toggle session controls' },
+      on: { click: () => this.toggleMobileControls() },
+    });
+    this.toolbar = el(
       'div',
       { className: 'toolbar term-toolbar' },
       this.sessionSelect,
@@ -167,6 +182,7 @@ export class TerminalView {
       this.detachBtn,
       this.refreshBtn,
       this.killBtn,
+      this.mobileControlsBtn,
       this.statusBadge,
     );
 
@@ -182,7 +198,11 @@ export class TerminalView {
       }),
     );
     const termStage = el('div', { className: 'term-stage' }, this.termContainer, this.termEmpty);
-    container.append(toolbar, termStage);
+    this.keybar = new TerminalKeybar({
+      onSendData: (data) => this.sendWs({ type: 'input', data }),
+      onAdjustFont: (delta) => this.adjustFontSize(delta),
+    });
+    container.append(this.toolbar, termStage, this.keybar.element);
 
     this.terminal = new Terminal({
       cursorBlink: true,
@@ -218,6 +238,14 @@ export class TerminalView {
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.open(this.termContainer);
     this.terminal.onData((data) => {
+      if (this.keybar.isCtrlArmed()) {
+        const ctrl = applyStickyCtrl(data);
+        this.keybar.disarmCtrl();
+        if (ctrl !== null) {
+          this.sendWs({ type: 'input', data: ctrl });
+          return;
+        }
+      }
       this.sendWs({ type: 'input', data });
     });
 
@@ -229,6 +257,7 @@ export class TerminalView {
     this.killBtn.disabled = true;
     this.refreshBtn.disabled = true;
     this.applyToolbarState(getTerminalToolbarState(null));
+    this.syncKeybar(false);
     this.setStatus('none', 'No device selected');
   }
 
@@ -240,6 +269,7 @@ export class TerminalView {
     this.reconnectLastBtn.classList.toggle('hidden', hideTmux);
     this.refreshBtn.classList.toggle('hidden', hideTmux);
     this.killBtn.classList.toggle('hidden', hideTmux);
+    this.mobileControlsBtn.classList.toggle('hidden', hideTmux);
 
     this.modeBadge.classList.toggle('hidden', state.modeBadgeText === null);
     this.modeBadge.textContent = state.modeBadgeText ?? '';
@@ -247,6 +277,23 @@ export class TerminalView {
 
     this.attachBtn.textContent = state.attachLabel;
     this.detachBtn.textContent = state.detachLabel;
+  }
+
+  /** Mobile-only: expand/collapse the secondary session controls. */
+  private toggleMobileControls(): void {
+    const expanded = this.toolbar.classList.toggle('term-toolbar-expanded');
+    this.mobileControlsBtn.setAttribute('aria-expanded', String(expanded));
+  }
+
+  private syncKeybar(enabled: boolean): void {
+    this.keybar.setEnabled(enabled);
+    this.keybar.element.classList.toggle('hidden', !enabled);
+  }
+
+  private adjustFontSize(delta: number): void {
+    const current = this.terminal.options.fontSize ?? 13;
+    this.terminal.options.fontSize = Math.min(20, Math.max(10, current + delta));
+    this.fit();
   }
 
   setDevice(device: DeviceSummary | null): void {
@@ -266,11 +313,14 @@ export class TerminalView {
 
     const toolbarState = getTerminalToolbarState(device);
     this.applyToolbarState(toolbarState);
+    this.toolbar.classList.remove('term-toolbar-expanded');
+    this.mobileControlsBtn.setAttribute('aria-expanded', 'false');
 
     const canSessions = toolbarState.mode === 'tmux' || toolbarState.mode === 'powershell';
     this.attachBtn.disabled = !canSessions;
     this.killBtn.disabled = toolbarState.mode !== 'tmux';
     this.refreshBtn.disabled = toolbarState.mode !== 'tmux';
+    this.syncKeybar(canSessions);
 
     const lastSession =
       device && toolbarState.mode === 'tmux' ? this.lastSessionStore.get(device.hostname) : null;
@@ -319,6 +369,7 @@ export class TerminalView {
     }
 
     this.device = device;
+    this.syncKeybar(canSessions);
     this.syncReconnectControls();
   }
 

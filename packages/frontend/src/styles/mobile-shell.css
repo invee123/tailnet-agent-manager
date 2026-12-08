@@ -1,0 +1,299 @@
+/* ---------------------------------------------------------------------------
+   Mobile-first shell: toast notifications and the mobile bottom navigation.
+   Loaded after styles.css; additive only — never redefines global classes.
+   Every color comes from a :root token; the nav badge reads var(--bg) on
+   var(--warn) for >=4.5:1 contrast. No hardcoded hex values.
+   Animation/transition motion is neutralized globally under
+   `prefers-reduced-motion: reduce` in styles.css.
+   --------------------------------------------------------------------------- */
+
+/* Toasts */
+
+.toast-region {
+  position: fixed;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  z-index: 60;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-2);
+  max-width: min(380px, calc(100vw - 32px));
+  pointer-events: none;
+}
+
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 10px 10px 10px 12px;
+  background-color: var(--surface-alt);
+  border: 1px solid var(--border-strong);
+  border-left: 3px solid var(--accent);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  color: var(--text);
+  font-size: var(--fs-md);
+  line-height: 1.45;
+  animation: toast-in var(--dur-med) var(--ease-out);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.toast-ok {
+  border-left-color: var(--ok);
+  background-image: linear-gradient(var(--ok-subtle), var(--ok-subtle));
+}
+
+.toast-warn {
+  border-left-color: var(--warn);
+  background-image: linear-gradient(var(--warn-subtle), var(--warn-subtle));
+}
+
+.toast-message {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.toast-ok .toast-message {
+  color: var(--ok);
+}
+
+.toast-warn .toast-message {
+  color: var(--warn);
+}
+
+.toast-action {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--accent-fg);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.toast-action:hover {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.toast-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.toast-close {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  cursor: pointer;
+  transition: color var(--dur-fast) ease;
+}
+
+.toast-close:hover {
+  color: var(--text);
+}
+
+.toast-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Mobile bottom navigation (desktop: hidden) */
+
+.mobile-bottom-nav {
+  display: none;
+}
+
+/* Hide the nav cleanly while the on-screen keyboard owns the viewport. */
+body.mobile-keyboard-open .mobile-bottom-nav {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .mobile-bottom-nav {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    flex-shrink: 0;
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    padding: 4px 4px max(6px, env(safe-area-inset-bottom));
+    min-height: 58px;
+  }
+
+  .mobile-nav-btn {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 48px;
+    padding: 6px 2px;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-md);
+    color: var(--muted);
+    font: inherit;
+    font-size: var(--fs-xs);
+    font-weight: 500;
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+    transition:
+      color var(--dur-fast) ease,
+      background-color var(--dur-fast) ease;
+  }
+
+  .mobile-nav-btn:active {
+    background: var(--surface-alt);
+  }
+
+  .mobile-nav-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+
+  .mobile-nav-btn.active {
+    color: var(--accent-fg);
+    box-shadow: inset 0 2px 0 var(--accent);
+  }
+
+  .mobile-nav-label {
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+
+  .mobile-nav-badge {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 7px);
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: var(--radius-full);
+    background: var(--warn);
+    color: var(--bg);
+    box-shadow: 0 0 0 2px var(--surface);
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Toasts sit centered just above the bottom nav */
+  .toast-region {
+    left: 12px;
+    right: 12px;
+    bottom: calc(68px + max(6px, env(safe-area-inset-bottom)));
+    align-items: stretch;
+    max-width: none;
+  }
+
+  body.mobile-keyboard-open .toast-region {
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+
+  /* Compact single-row topbar */
+  .topbar {
+    flex-wrap: nowrap;
+    padding: max(8px, env(safe-area-inset-top)) 12px 8px;
+    min-height: 48px;
+    gap: var(--space-2);
+  }
+
+  .topbar-actions {
+    flex-wrap: nowrap;
+  }
+
+  /* Desktop chrome that would only clutter a phone */
+  #sidebar-toggle-btn,
+  #tailscale-console-link,
+  #whoami-badge,
+  #connections-menu-btn,
+  .tabs {
+    display: none;
+  }
+
+  /* Sidebar drawer is replaced by the Devices view; keep it reachable only
+     when explicitly opened (e.g. scrim dismissal still works). */
+  #sidebar {
+    display: none;
+  }
+
+  #sidebar.open {
+    display: flex;
+  }
+
+  /* Tappable, shrinkable device badge so brand + badge never overflow 390px */
+  #active-device-badge {
+    cursor: pointer;
+    min-width: 0;
+    flex-shrink: 1;
+    max-width: min(46vw, 220px);
+  }
+
+  #active-device-badge:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+  }
+
+  /* Compact panels; no horizontal page overflow */
+  .panel {
+    padding: 10px;
+    gap: var(--space-2);
+    overflow-x: hidden;
+  }
+
+  body {
+    overflow-x: hidden;
+  }
+
+  /* Full-bleed modals on phones */
+  .modal-backdrop {
+    padding: 0;
+  }
+
+  .modal.modal-wide,
+  .modal {
+    width: 100vw;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+    border: none;
+    padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  }
+
+  /* 16px inputs prevent iOS Safari focus zoom */
+  .input,
+  .select,
+  textarea,
+  .editor-textarea {
+    font-size: 16px;
+  }
+}

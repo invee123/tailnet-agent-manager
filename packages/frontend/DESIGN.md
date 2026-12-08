@@ -9,7 +9,7 @@ Dark instrument-panel ops console. Precise, dense, scan-first. Operate mode: cla
 | Surfaces | `--bg` #0d1117 · `--surface` #161b22 · `--surface-alt` #1f2630 · `--surface-hover` #242c38 |
 | Borders | `--border` #272e37 · `--border-strong` #444c56 |
 | Text | `--text` #e6edf3 · `--muted` #919aa4 |
-| Signals | `--accent` #388bfd · `--accent-emphasis` #1f6feb · `--accent-fg` #79c0ff · `--accent-subtle` · `--ring` · `--danger`/`--danger-fg`/`--danger-subtle` · `--ok` #3fb950 · `--warn` #d29922 |
+| Signals | `--accent` #388bfd · `--accent-emphasis` #1f6feb · `--accent-fg` #79c0ff · `--accent-subtle` · `--ring` · `--danger`/`--danger-fg`/`--danger-subtle` · `--ok` #3fb950 · `--ok-subtle` · `--warn` #d29922 · `--warn-subtle` |
 | Type | `--font-sans` (system) · `--mono` · `--fs-xs` 11 → `--fs-lg` 16px |
 | Space | `--space-1` 4 → `--space-6` 32px |
 | Radii | `--radius-sm` 4 · `-md` 6 · `-lg` 8 · `-xl` 12 · `-full` |
@@ -21,6 +21,8 @@ Dark instrument-panel ops console. Precise, dense, scan-first. Operate mode: cla
 
 - `src/styles.css` — global system: tokens, topbar, sidebar/device cards, tabs, buttons, inputs, modals, banner, browser-surface theming (scrollbars, selection, focus rings). Sole global stylesheet.
 - `src/styles/terminal.css`, `files.css`, `intake.css` — per-view, scoped under `#panel-terminal` / `#panel-files` / `.enroll-panel` + `.intake-*`, `.files-*`, `.term-*` classes. Additive only; never redefine global classes.
+- `src/styles/approvals.css`, `devices.css`, `exec.css` — per-view styles for the Approvals, Devices, and Quick Run panels (`.approvals-*`, `.devices-*` / `.mobile-device-*`, `.exec-*` classes). Additive only; never redefine global classes.
+- `src/styles/mobile-shell.css` — mobile-first shell: `.toast-*` notifications and the `≤720px` bottom navigation (`.mobile-bottom-nav`, `.mobile-nav-btn`, `.mobile-nav-badge`), compact topbar, and full-bleed modals. Additive only; never redefine global classes.
 
 ## Rules
 

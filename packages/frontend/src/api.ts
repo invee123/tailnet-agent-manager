@@ -2,6 +2,8 @@ import type {
   ApproveRegistrationRequest,
   DeviceSummary,
   DeviceUpsertRequest,
+  ExecRequest,
+  ExecResult,
   FileListResponse,
   FileReadResponse,
   FileWriteResponse,
@@ -130,6 +132,13 @@ export async function testPendingRegistration(
       jsonRequestInit('POST', body),
     )
   ).result;
+}
+
+export async function execCommand(device: string, body: ExecRequest): Promise<ExecResult> {
+  return fetchJson<ExecResult>(
+    `/api/devices/${encodeURIComponent(device)}/exec`,
+    jsonRequestInit('POST', body),
+  );
 }
 
 export async function listSessions(device: string, signal?: AbortSignal): Promise<TmuxSessionInfo[]> {

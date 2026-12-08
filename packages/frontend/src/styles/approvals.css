@@ -1,0 +1,540 @@
+/*
+ * Mobile-first approvals view — scoped to #panel-approvals and new
+ * .approvals-* / .approval-* classes only; never redefines global classes
+ * from styles.css. All values come from :root tokens.
+ */
+
+/* Panel shell */
+
+#panel-approvals {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+#panel-approvals,
+.approvals-pane {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.approvals-mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Header strip */
+
+.approvals-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.approvals-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.approvals-count {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--warn-subtle, rgba(210, 153, 34, 0.15));
+}
+
+.approvals-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-left: auto;
+}
+
+.approvals-poll-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  flex: none;
+}
+
+.approvals-poll-btn--live {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.approvals-poll-btn--live .approvals-poll-dot {
+  background: var(--ok);
+  animation: approvals-breathe 2s var(--ease-out) infinite;
+}
+
+@keyframes approvals-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    box-shadow: 0 0 0 0 var(--ok-subtle, rgba(63, 185, 80, 0.14));
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 4px var(--ok-subtle, rgba(63, 185, 80, 0.14));
+  }
+}
+
+.approvals-updated {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* Segmented control */
+
+.approvals-tabs {
+  display: flex;
+  gap: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  padding: var(--space-1);
+}
+
+.approvals-tab {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.approvals-tab:hover {
+  color: var(--text);
+  background: var(--surface-hover);
+}
+
+.approvals-tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.approvals-tab.active {
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  color: var(--accent-fg);
+}
+
+/* Pending: empty state */
+
+.approvals-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-6) var(--space-3);
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-lg);
+  text-align: center;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.approvals-empty svg {
+  opacity: 0.7;
+}
+
+.approvals-empty-title {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.approvals-empty-actions {
+  justify-content: center;
+}
+
+/* Pending: triage cards */
+
+.approvals-pending-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+
+.approval-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.approval-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--warn);
+  flex: none;
+}
+
+.approval-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.approval-mode-badge {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+
+.approval-time {
+  margin-left: auto;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.approval-hostline,
+.approval-provenance {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.approval-notes {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface-alt);
+  border-left: 2px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-1) var(--space-2);
+  overflow-wrap: anywhere;
+}
+
+/* Policy summary readout (2 columns) */
+
+.approval-policy {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+@media (max-width: 600px) {
+  .approval-policy {
+    grid-template-columns: 1fr;
+  }
+}
+
+.approval-policy-cell {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.approval-policy-wide {
+  grid-column: 1 / -1;
+}
+
+.approval-policy-key {
+  flex: none;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.approval-policy-value {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Warning + guard banners */
+
+.approval-warning {
+  font-size: var(--fs-sm);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}
+
+.approval-warning--error {
+  border-color: var(--danger);
+  color: var(--danger-fg);
+  background: var(--danger-subtle);
+}
+
+.approval-warning--warn {
+  border-color: var(--warn);
+  color: var(--warn);
+  background: var(--warn-subtle, rgba(210, 153, 34, 0.15));
+}
+
+.approval-guard {
+  font-size: var(--fs-sm);
+  color: var(--danger-fg);
+  background: var(--danger-subtle);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
+}
+
+/* Editable permissions editor */
+
+.approval-edit-toggle svg {
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.approval-edit-toggle.active svg {
+  transform: rotate(180deg);
+}
+
+.approval-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.approval-editor .input,
+.approval-editor .select,
+.approval-editor .textarea {
+  width: 100%;
+}
+
+/* Touch action bar */
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.approval-actions .btn {
+  flex: 1;
+  min-width: 96px;
+}
+
+.approval-reject-armed {
+  background: var(--danger-subtle);
+  border-color: var(--danger);
+  color: var(--danger-fg);
+  animation: approvals-armed var(--dur-med) var(--ease-out);
+}
+
+@keyframes approvals-armed {
+  from {
+    transform: scale(0.97);
+  }
+}
+
+/* Tailnet peers segment */
+
+.approvals-peers-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.approvals-peers-status {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  padding: var(--space-1) var(--space-2);
+}
+
+.approvals-peers-status--error {
+  border-color: var(--danger);
+  color: var(--danger-fg);
+}
+
+.approvals-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.approvals-peer-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.approvals-peer-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 6px;
+  border-radius: var(--radius-full);
+  background: var(--muted);
+  flex: none;
+}
+
+.approvals-peer-dot--online {
+  background: var(--ok);
+}
+
+.approvals-peer-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1;
+}
+
+.approvals-peer-labelrow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.approvals-peer-label {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.approvals-peer-status {
+  font-size: var(--fs-xs);
+}
+
+.approvals-peer-status--ok {
+  color: var(--ok);
+  border-color: var(--ok);
+  background: var(--ok-subtle, rgba(63, 185, 80, 0.14));
+}
+
+.approvals-peer-status--warn {
+  color: var(--warn);
+  border-color: var(--warn);
+  background: var(--warn-subtle, rgba(210, 153, 34, 0.15));
+}
+
+.approvals-peer-hostline {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.approvals-peer-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--space-1);
+  max-width: 45%;
+}
+
+.approvals-peer-actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.approvals-peer-probe {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.approvals-peer-probe--ok {
+  color: var(--ok);
+}
+
+.approvals-peer-probe--warn {
+  color: var(--warn);
+}
+
+.approvals-peer-probe--error {
+  color: var(--danger-fg);
+}
+
+/* Enroll segment */
+
+.approvals-enroll-toolbar {
+  justify-content: flex-start;
+}
+
+/* Mobile: comfortable touch targets */
+
+@media (max-width: 720px) {
+  .approval-actions .btn {
+    min-height: 44px;
+  }
+
+  .approvals-peer-row {
+    flex-wrap: wrap;
+  }
+
+  .approvals-peer-side {
+    align-items: flex-start;
+    max-width: 100%;
+    width: 100%;
+    padding-left: var(--space-4);
+  }
+
+  .approvals-peer-probe {
+    text-align: left;
+  }
+}
+
+/* Motion sensitivity */
+
+@media (prefers-reduced-motion: reduce) {
+  .approvals-poll-btn--live .approvals-poll-dot,
+  .approval-reject-armed {
+    animation: none;
+  }
+
+  .approval-edit-toggle svg,
+  .approvals-tab {
+    transition: none;
+  }
+}
