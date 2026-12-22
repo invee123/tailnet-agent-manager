@@ -261,3 +261,7 @@ See [SECURITY.md](SECURITY.md).
 | Local `tmux` | Missing `tmux` returns `503` with an install hint for macOS or Linux. Native Windows returns `503` for local PTY sessions. |
 | Dev shims | `local-dev` and `mock` are for offline development. Production units set `tailscale-whois` and `ssh2`. |
 | File operations | List, read, download, and upload work on `local` and `ssh`. `mkdir`, rename, and delete are not exposed. |
+
+## Support
+
+If this project is useful to you, consider supporting development via [GitHub Sponsors](https://github.com/sponsors/invee123) or [Ko-fi](https://ko-fi.com/grantmarsh).
